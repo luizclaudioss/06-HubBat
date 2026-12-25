@@ -1,5 +1,5 @@
 // Test the exact Bluetooth deduplication logic used by PollBluetooth with synthetic
-// Windows device-container IDs. No Xbox controllers or Win32 API mocking required.
+// the host device-container IDs. No Xbox controllers or platform API mocking required.
 #include "../src/drivers/bluetooth_identity.h"
 
 #include <cassert>
@@ -28,7 +28,7 @@ bool AddIfDistinct(std::vector<DeviceStatus>& out, const DeviceStatus& candidate
 
 int main() {
     // Reported scenario: two Xbox Wireless Controllers on one Bluetooth motherboard.
-    // Both share the same name, but each has its own Windows container ID.
+    // Both share the same name, but each has its own the host container ID.
     const std::wstring firstId = L"{4ECA5F3F-7FD8-5F0A-96FD-CFE00AC01DAA}";
     const std::wstring secondId = L"{44444444-1111-2222-3333-555555555555}";
     auto first = Bt(firstId, L"Xbox Wireless Controller", 78);
@@ -41,7 +41,7 @@ int main() {
     assert(out[0].key != out[1].key && out[0].percent == 78 && out[1].percent == 56);
 
     // The same physical controller appearing again must not produce a second entry,
-    // even if Windows gives it a different display name or battery level.
+    // even if the host gives it a different display name or battery level.
     auto duplicateId = Bt(firstId, L"Xbox Wireless Controller (renamed)", 80);
     assert(!AddIfDistinct(out, duplicateId));
     assert(out.size() == 2);
@@ -59,7 +59,7 @@ int main() {
     assert(out.size() == 3);
 
     // A vendor driver that reports over Bluetooth itself (Galaxy Buds) still hides
-    // Windows' entry with the same name.
+    // the host' entry with the same name.
     std::vector<DeviceStatus> buds;
     DeviceStatus budsDriver = Bt(L"x", L"Galaxy Buds3 Pro", 70);
     budsDriver.key = L"galaxybuds:x";
@@ -81,7 +81,7 @@ int main() {
     assert(AddIfDistinct(vendor, Bt(L"{CCCCCCCC}", L"Other wireless keyboard", 95)));
     assert(vendor.size() == 2);
 
-    // A headset on its USB cable (vendor driver) that the user renamed in Windows' Bluetooth settings:
+    // A headset on its USB cable (vendor driver) that the user renamed in the host' Bluetooth settings:
     // the model name plus " - owner". Case differences are ignored too.
     std::vector<DeviceStatus> renamed;
     DeviceStatus cable = Bt(L"x", L"Jabra Evolve3 85", 96);
@@ -107,7 +107,7 @@ int main() {
     assert(!AddIfDistinct(colliding, Bt(L"{CCCCCCCC}", L"Xbox Wireless Controller", 95)));
     assert(colliding.size() == 1);
 
-    // Logi POP Mouse: HID++ and Windows use different names and keys. The shared physical
+    // Logi POP Mouse: HID++ and the host use different names and keys. The shared physical
     // container must still deduplicate them.
     DeviceStatus logi;
     logi.key = L"logi:unit:TESTUNIT";

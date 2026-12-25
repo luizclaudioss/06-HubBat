@@ -1,6 +1,6 @@
 // Headsets whose 2.4 GHz dongle answers the "55 65" battery read on the vendor collection FF90:0001
 // (report 55, 64 bytes each way):
-//   * MCHOSE X9 (3837:6045) and V9 Turbo+ (3837:600A). Protocol from HeadsetControl (GPL-3.0,
+//   * MCHOSE X9 (3837:6045) and V9 Turbo+ (3837:600A). Protocol from reference protocol (GPL-3.0,
 //     lib/devices/mchose_x9.hpp, from a USB capture of M HUB); the V9 Turbo+ answered 55 65 64 02 (100 %,
 //     matching M HUB) in HaloBattery (MIT) issue #193 / PR #215.
 //   * ATK N9 V2 Ultimate / PRO / Ultra (373B:1262 / 12D4 / 12D6). Protocol from BrimDeck (Brands/AtkHeadsets.cs,

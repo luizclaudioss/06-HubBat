@@ -1,4 +1,4 @@
-// Frame-level checks for the GameSir SAPJoy battery decoder. No hardware, no Win32.
+// Frame-level checks for the GameSir SAPJoy battery decoder. No hardware, no platform.
 // The reply layout comes from captured traffic; the MAC here is a placeholder, not a real device.
 #include "../src/drivers/gamesir_sapjoy_protocol.h"
 

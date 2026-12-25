@@ -8,7 +8,7 @@
 //            the whole frame sums to 0x55 (mod 256); level is 0..10 -> 0..100%
 //            (the official software showed 80% for level 8); charging is any non-zero byte.
 // Sources:
-//  * https://github.com/Qehbr/m913-ctl (M913 Linux driver: 17-byte frames, 0x55 checksum)
+//  * https://github.com/Qehbr/m913-ctl (M913 host driver: 17-byte frames, 0x55 checksum)
 //  * https://github.com/Doomguy-BFG9000/redragon-m913-battery-tray (M913 battery reader)
 //  * own capture of the official Redragon software against an M915RGB-WL on the 25A7:FA07
 //    receiver, which is what pinned down the two collections and the reply layout above.

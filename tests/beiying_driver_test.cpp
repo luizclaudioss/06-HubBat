@@ -53,7 +53,7 @@ PollContext Poll(USHORT pid, std::vector<std::vector<BYTE>> replies) {
 
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     ++opens;
     c_ = c;

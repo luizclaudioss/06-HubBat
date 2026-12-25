@@ -47,7 +47,7 @@ HidColl Vendor() {
     c.path = L"vendor";
     c.caps.UsagePage = 0xFF00;
     c.caps.Usage = 0x0001;
-    c.caps.InputReportByteLength = c.caps.OutputReportByteLength = 65;  // 64 bytes + report ID 0 on Windows
+    c.caps.InputReportByteLength = c.caps.OutputReportByteLength = 65;  // 64 bytes + report ID 0 on the host
     return c;
 }
 // The receiver's consumer-control collection (volume keys): never opened.

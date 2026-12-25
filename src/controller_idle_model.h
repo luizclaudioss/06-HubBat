@@ -1,6 +1,6 @@
 #pragma once
 // "Disconnect idle Bluetooth controllers" (opt-in, off by default): the pure rules, kept apart from
-// the Win32 code in controller_idle.cpp so they can be unit tested.
+// the macOS code in controller_idle_macos.mm so they can be unit tested.
 //
 // Activity is read from the controller's own HID input reports (each handle gets its own copy, so
 // nothing is taken from games). Only buttons, sticks, triggers and the hat count; battery fields,

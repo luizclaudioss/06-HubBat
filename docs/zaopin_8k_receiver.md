@@ -8,13 +8,13 @@ shipping with a **Zaopin Z2 Mini** mouse. It is the same read-only Kysona protoc
 `src/drivers/kysona.cpp` already speaks; nothing new is sent, and no driver change is
 requested.
 
-Measured on Linux (CachyOS, kernel 7.3.4) against the receiver's vendor collection
+Measured on host (host hardware) against the receiver's vendor collection
 `FF02:0002`, 17-byte output and 17-byte input reports, report ID `08`. The other collections
 of this receiver (`FF05:0000`, `FF03:0000`, `FF04:0002`, `0001:0002`) were enumerated and
 deliberately left alone.
 
 ```
-$ wireless-battery --list      # root, hidraw nodes are 0600 by default
+$ BatteryHub --list      # root, raw HID nodes are 0600 by default
 Compx 2.4G Wireless 8K  [2.4 GHz receiver]  45%, 3837 mV   (kysona:3554:F527)
 ```
 
@@ -67,7 +67,7 @@ Checksum check: `sum(bytes 0..15) = 0x6C`, `0x55 - 0x6C = 0xE9`, matching byte 1
 
 ## Requests sent
 
-Only the two read commands above, the same pair the reference Linux reader behind this note
+Only the two read commands above, the same pair the reference host reader behind this note
 sends every minute. No settings, pairing, lighting, identity or firmware command is sent, so
 there is no path from this driver to the receiver's update mode.
 

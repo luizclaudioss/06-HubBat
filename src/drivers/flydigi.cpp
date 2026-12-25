@@ -1,6 +1,6 @@
 // Flydigi Vader 5 Pro (37D7:2401) and Apex 5 (37D7:2501), vendor collection FFA0:0001.
 // Protocol reference: SDL/src/joystick/hidapi/SDL_hidapi_flydigi.c and
-// https://github.com/HeyOkay/HaloBattery/issues/191 (Windows hardware traces).
+// https://github.com/HeyOkay/HaloBattery/issues/191 (the host hardware traces).
 // Apex 5 model ID 135 is not in SDL's table; it was seen on a real Apex 5 on the 2.4 GHz receiver.
 // Only architecture/info queries are sent; no controller takeover or configuration writes.
 #include "drivers.h"

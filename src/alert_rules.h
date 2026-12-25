@@ -1,6 +1,6 @@
 #pragma once
 // Pure, portable policy for per-device low-battery notifications.
-// No HID access, Windows dependencies, timers or disk/network writes.
+// No HID access, platform dependencies, timers or disk/network writes.
 #include "devices.h"
 
 #include <map>

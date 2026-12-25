@@ -45,22 +45,22 @@ const DeviceStatus* FindStatus(const PollContext& ctx, const wchar_t* key) {
 
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++writeOpens;
     return true;
 }
 bool HidDev::OpenReadOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++readOnlyOpens;
     return true;
 }
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
     assert(timeoutMs > 0 && timeoutMs <= 1000);
     lastReadTimeout = timeoutMs;

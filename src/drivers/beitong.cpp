@@ -1,6 +1,6 @@
 // BEITONG (Betop) KP20 / BTP-KP20 (20BC:5128) and KP40D / BTP-KP40D (20BC:515C) controllers on
-// their 2.4 GHz receivers, XInput mode.
-// XInput reports the receiver as a wired pad, so the battery is read from the vendor collection
+// their 2.4 GHz receivers, gamepad mode.
+// gamepad reports the receiver as a wired pad, so the battery is read from the vendor collection
 // (usage page 00FF, usage 0003, 64-byte reports with report ID 02) using the same "get base info"
 // request BEITONG iControl sends when its home page shows the battery.
 //
@@ -42,7 +42,7 @@ BYTE Dec(BYTE x) {
 const USHORT kKp20Dongle = 0x5128;
 const USHORT kKp40dDongle = 0x515C;
 // BTP-KP70A on its "BTP-KP70A XINPUT DONGLE": the same request and reply, but in plain text (no cipher).
-// Measured on a KP70 by a user (as-shipped firmware, Windows 11); the
+// Measured on a KP70 by a user (as-shipped firmware, macOS); the
 // channel is also described in a KP70 write-up (nekotail.moe, "betop-kp70-nte-protocol"). While the dongle
 // starts up it shows as 20DD:5130, which does not answer and is left alone.
 const USHORT kKp70Dongle = 0x5130;

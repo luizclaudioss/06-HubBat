@@ -9,7 +9,7 @@
 //         BOLUTEK, KTMICRO) and VGN HUB, drive.vgnlab.com.cn (customDeviceType weisheng)
 //   3770: Hitscan Control, control.hitscan.com (XVI SDK = DriverCore)
 // PollKysona's own skips are listed here too (373B serial headsets and the 8K Nano dongle, 3554:FA09),
-// so the Compx and Semico families skip them as well. Kept free of Win32 so a unit test can check the
+// so the Compx and Semico families skip them as well. Kept free of platform so a unit test can check the
 // table.
 #include <algorithm>
 #include <cstdint>

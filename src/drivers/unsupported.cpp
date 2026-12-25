@@ -1,12 +1,12 @@
 // Reports mice and keyboards that no driver produced a battery level for, so the menu can say
 // "seen, but not supported (VID:PID)" instead of the device silently missing. Runs after every
-// other driver; the results carry `unsupported` and never reach the taskbar or tray.
+// other driver; the results carry `unsupported` and never reach the menu bar.
 #include "drivers.h"
 
 #include <cwctype>
 
 void PollUnsupported(PollContext& ctx) {
-    std::set<std::wstring> reported;  // physical devices already shown (e.g. Windows' Bluetooth level)
+    std::set<std::wstring> reported;  // physical devices already shown (e.g. Bluetooth battery)
     for (const auto& c : ctx.colls)
         if (ctx.IsClaimed(c.vid, c.pid)) reported.insert(HidContainer(c.path));
 
@@ -21,7 +21,7 @@ void PollUnsupported(PollContext& ctx) {
         s.key = L"unsupported:" + Hex4(c.vid) + L":" + Hex4(c.pid);
         for (const auto& o : ctx.colls)  // not every collection carries the product string
             if (s.name.empty() && o.vid == c.vid && o.pid == c.pid) s.name = HidProduct(o);
-        // Windows has no wired / wireless flag, so go by the product string ("2.4G Wireless Receiver").
+        // Go by the product string ("2.4G Wireless Receiver") when transport metadata doesn't distinguish wired vs wireless.
         std::wstring low = s.name;
         for (auto& ch : low) ch = (wchar_t)towlower(ch);
         bool wireless = false;

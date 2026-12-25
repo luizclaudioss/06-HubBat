@@ -1,9 +1,9 @@
 // Quantum 350 (0ECB:206B): JBL QuantumENGINE 2.9.4 registers BatteryLevelProp (HIDV1 GET 49)
 // and HIDV1WirelessConnectionStateProp (GET 68) for Q350TV1. Each returns one payload byte.
-// The Windows collection is documented in https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/259
+// The the host collection is documented in https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/259
 //
 // Quantum 610 Wireless (0ECB:205C, ID from JBL's QuantumUSBAudio.inf as listed in
-// https://github.com/sidmax7/QuantumEngine quantum-linux/crates/jbl-quantum/src/models.rs): the same HIDV1
+// https://github.com/sidmax7/QuantumEngine quantum-ref/crates/jbl-quantum/src/models.rs): the same HIDV1
 // GET 49 (battery, 0-100) and GET 68 (link, 01 = headset connected) on HID interface 5, captured on a real
 // 610 dongle in https://github.com/Tymon3310/jbl-quantum-linux/blob/main/docs/QUANTUM610_PACKETS.md.
 // The firmware answers an unimplemented report id with the previous implemented one, so the reply's
@@ -11,14 +11,14 @@
 //
 // Quantum 360 Wireless (0ECB:2115, same ID source; dongle listed with the HIDV1 dongle models in
 // https://github.com/Tymon3310/jbl-quantum-linux/blob/main/docs/QUANTUM_LINEUP.md). Not HIDV3: its
-// Windows dump in https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/183 has no FF12
+// the host dump in https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/183 has no FF12
 // collection, only the 350's layout of a Generic Desktop usage 0 collection (interface 5, 64-byte
 // feature = the 63-byte HIDV1 reports) next to a telephony one. Same read-only GET 68 / GET 49.
 //
 // Quantum 810 Wireless (0ECB:2069 2.4 GHz dongle, HID product string "JBL Quantum810 Wireless Chat"):
 // github.com/sidmax7/QuantumEngine (MIT / Apache-2.0), tested on this dongle, reads the battery with GET 49 and the
-// link with GET 68 (quantum-linux/crates/jbl-quantum/src/protocol.rs), the same HIDV1 reports as the 610.
-// A Windows `--dump` of a real 810 dongle (2026-11-20) shows a single HID collection on interface 5, FF13:0001
+// link with GET 68 (quantum-ref/crates/jbl-quantum/src/protocol.rs), the same HIDV1 reports as the 610.
+// A the host `--dump` of a real 810 dongle (2026-11-20) shows a single HID collection on interface 5, FF13:0001
 // (input 2, output 62, feature 64 bytes), and no FF12 collection; the level read there (75%) matched JBL
 // QuantumENGINE.
 //

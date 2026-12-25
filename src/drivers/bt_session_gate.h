@@ -6,7 +6,7 @@
 // audio link and the level of a headset changes slowly. So: at most one session per device every kMinGapMs, the
 // last reading is reused in between, and a device that does not answer is left alone for 5, 10, 20, then 30 min.
 // A device that disconnects is forgotten (Keep), so it is asked again as soon as it reconnects.
-// Plain C++ so it can be tested without Windows.
+// Plain C++ so it can be tested without the host.
 #include <algorithm>
 #include <cstdint>
 #include <map>

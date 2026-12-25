@@ -25,7 +25,7 @@ HidColl Coll(USHORT pid = 0x5404, int iface = 3) {
     return c;
 }
 
-// Windows GetFeature places the report ID in byte 0; the 64-byte device reply follows.
+// the host GetFeature places the report ID in byte 0; the 64-byte device reply follows.
 std::vector<BYTE> Answer(BYTE status, BYTE percent, BYTE category = 0x08,
                          BYTE reg = 0x81, BYTE sub = 0x01) {
     std::vector<BYTE> r(65, 0);

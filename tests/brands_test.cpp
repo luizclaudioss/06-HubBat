@@ -34,9 +34,11 @@ int main() {
     Expect(L"zowie:0001", L"EC2-CW", 0, K::Mouse, Accent::Zowie);
     Expect(L"ps:0ce6", L"DualSense", 0, K::Gamepad, Accent::PlayStation);
     Expect(L"inzone:0001", L"INZONE H9", 0, K::Headset, Accent::PlayStation);
-    Expect(L"xinput:0:1", L"Xbox controller 1", 0, K::Gamepad, Accent::Xbox);
     Expect(L"galaxybuds:x", L"Buds3 Pro", 0, K::Headset, Accent::Galaxy);
     Expect(L"airpods:x", L"Pods", 0, K::Headset, Accent::Apple);
+    Expect(L"watch:primary", L"My Watch", 0, K::Watch, Accent::Apple);
+    Expect(L"watch:demo", L"Apple Watch Series 10", 0x05AC, K::Watch, Accent::Apple);
+    Expect(L"bt:{x}", L"Apple Watch Ultra 2", 0, K::Watch, Accent::Apple);
     Expect(L"jabra:x", L"Evolve2 65", 0, K::Headset, Accent::Jabra);
     Expect(L"jbl:x", L"Quantum 910", 0, K::Headset, Accent::Jbl);
     Expect(L"coolermaster:x", L"MM712", 0, K::Mouse, Accent::CoolerMaster);
@@ -45,7 +47,7 @@ int main() {
     Expect(L"endorfy:celeris-1800", L"ENDORFY Celeris 1800", 0x3738, K::Keyboard, Accent::Endorfy);
     Expect(L"endorfy:viro", L"ENDORFY Viro Wireless", 0x3738, K::Headset, Accent::Endorfy);
     Expect(L"redragon:fa7e", L"Invader Pro", 0, K::Mouse, Accent::Redragon);
-    // Vendor ids (HeadsetControl and plain Bluetooth / HID devices).
+    // Vendor ids (reference protocol and plain Bluetooth / HID devices).
     Expect(L"hsc:1038:12e0", L"Arctis Nova 7", 0x1038, K::Headset, Accent::SteelSeries);
     Expect(L"hsc:1b1c:0a6b", L"Void Wireless", 0x1B1C, K::Headset, Accent::Corsair);
     Expect(L"bt:{x}", L"DSV2 Pro", 0x068E, K::Keyboard, Accent::Razer);

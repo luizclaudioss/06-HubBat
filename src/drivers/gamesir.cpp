@@ -1,5 +1,5 @@
 // GameSir Nova Lite / Nova 2 / Nova 2 Lite on the 2.4 GHz receiver (3537:1098) or a USB cable.
-// XInput reports these as a wired pad, so the battery is read from the vendor collection
+// gamepad reports these as a wired pad, so the battery is read from the vendor collection
 // (usage page FF7A, 64-byte reports, no report ID) with the "device info" query GameSir's own
 // client uses:
 //   Request: 01 01
@@ -9,7 +9,7 @@
 // Protocol reference: github.com/WWWyyy452/GamesirBatteryTray and
 // github.com/AJAY0406/Gamesir-Nova-2-Lite-Battery-Detection (both MIT).
 //
-// Cyclone 2 (3537:100B, XInput mode, 2.4 GHz receiver or cable): XInput reports it as wired, so the
+// Cyclone 2 (3537:100B, gamepad mode, 2.4 GHz receiver or cable): gamepad reports it as wired, so the
 // battery is read from the vendor collection FFF0:0040 (64-byte reports, ids 0F out / 12 in):
 //   Request: 0F 03 (read-only; it makes the pad stream state frames)
 //   Reply:   input report 12: [35] = cable/charging flag, [36] = battery percent (0..100)

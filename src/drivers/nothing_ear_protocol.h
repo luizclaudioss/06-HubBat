@@ -1,6 +1,6 @@
 #pragma once
 // Nothing / CMF Ear status frames over the Bluetooth RFCOMM (NT Link) channel.
-// Kept independent of Win32 so captured frames can be unit-tested without the earbuds.
+// Kept independent of platform so captured frames can be unit-tested without the earbuds.
 //
 // Frame:  55 60 01 [cmd lo][cmd hi] [payload len] 00 [seq] [payload...] [crc lo][crc hi]
 //   crc   = CRC-16/MODBUS (init 0xFFFF, reflected poly 0xA001) over bytes [0 .. 8+len-1], LE

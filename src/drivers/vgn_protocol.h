@@ -5,7 +5,7 @@
 // Electron renderer's plain-JS device classes; the same code ships in the web client at
 // drive.vgnlab.com.cn). Nothing here sets a mode, writes flash or changes lighting.
 //
-// Kept free of Win32 so captured frames can be decoded in a unit test without hardware.
+// Kept free of platform so captured frames can be decoded in a unit test without hardware.
 //
 // Buffer conventions, matching HidDev in src/hid.h:
 //   * Request bodies are built WITHOUT the report id; the caller prepends data[0] = report id.

@@ -1,4 +1,4 @@
-// Run with MinGW-w64 from the repository root (with build/ already created):
+// Run with GNU Make-w64 from the repository root (with build/ already created):
 // g++ -std=c++17 tests/aula_headset_driver_test.cpp src/drivers/aula_headset.cpp -o build/aula_headset_driver_test.exe
 // ./build/aula_headset_driver_test.exe
 #include "../src/drivers/drivers.h"

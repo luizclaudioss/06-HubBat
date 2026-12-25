@@ -1,5 +1,5 @@
 // Mocked integration tests linking directly against all macOS-supported HID drivers listed
-// in SPEC.md §6.3, using a simulated HidDev + HidColl transport that verifies Windows/macOS
+// in SPEC.md §6.3, using a simulated HidDev + HidColl transport that verifies the host/macOS
 // HidColl::path token matching, report framing, battery/charging/asleep/disconnected states,
 // multi-battery detail formatting, PollContext claiming / StableKey deduplication, and error resilience.
 #include "../src/drivers/drivers.h"

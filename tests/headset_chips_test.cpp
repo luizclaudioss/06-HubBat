@@ -1,5 +1,5 @@
 // Exercise the read-only XIBERIA 36F9 chip reader with scripted replies; no hardware access.
-// The production reader is linked unchanged; only the Win32 HID transport is stubbed.
+// The production reader is linked unchanged; only the platform HID transport is stubbed.
 #include "../src/drivers/headset_chips.h"
 
 #include <cassert>
@@ -60,23 +60,15 @@ bool Query(const HidColl& collection, int& percent, bool& charging) {
 
 }  // namespace
 
-// Stand-ins for the Win32 HID transport.
+// Stand-ins for the platform HID transport.
 bool HidDev::Open(const HidColl& collection) {
     c_ = collection;
-#ifdef _WIN32
-    h_ = reinterpret_cast<HANDLE>(1);
-#else
     fd_ = 1;
-#endif
     ++opens;
     return true;
 }
 void HidDev::Close() {
-#ifdef _WIN32
-    h_ = INVALID_HANDLE_VALUE;
-#else
     fd_ = -1;
-#endif
 }
 void HidDev::Flush() {}
 bool HidDev::Write(const std::vector<BYTE>& data, int) {

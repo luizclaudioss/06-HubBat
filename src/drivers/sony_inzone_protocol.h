@@ -1,6 +1,6 @@
 #pragma once
 // Sony INZONE "HCI" packets: a Sony command layer shared by every INZONE headset dongle. Kept
-// independent of Win32 so captured packets can be checked without the headset.
+// independent of platform so captured packets can be checked without the headset.
 //
 //   command: [01][00 FC][len = 8+n][96 C3][addr][event][type][tid lo][tid hi][payload n][sum]
 //            sum = byte sum from 96 (offset 4) to the last payload byte
@@ -16,7 +16,7 @@
 // Battery = event 04, GET to the headset (addr 0x41); the reply payload is [charging][percent] on
 // headsets, percent FF = headset off.
 // Packet layout from INZONE Hub 1.0.20 (HciPacket, HciCommandPacket, HciEventPacket,
-// SerialPortWrapper, HeadsetParam.BatteryInfo) and github.com/Sapd/HeadsetControl
+// SerialPortWrapper, HeadsetParam.BatteryInfo) and github.com/Sapd/reference protocol
 // (sony_inzone_protocol.hpp). Serial transport checked on an INZONE H9 (first generation).
 #include <cstddef>
 #include <cstdint>

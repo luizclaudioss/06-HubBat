@@ -1,7 +1,7 @@
 #pragma once
 // Native macOS global hotkeys (Carbon RegisterEventHotKey), macOS shortcut conflict catalog,
 // and native Cocoa ShortcutsWindowController.
-// Header hygiene: includes only portable shared headers and standard C++ headers (no Win32 headers).
+// Header hygiene: includes only portable shared headers and standard C++ headers.
 
 #include "../hotkey_model.h"
 
@@ -18,14 +18,14 @@ struct AudioDeviceInfo {
     bool capture = false;
 };
 
-// Maps a Windows virtual-key code (hotkeys::Combo::vk) to a macOS Carbon virtual keycode.
+// Maps a portable virtual-key code (hotkeys::Combo::vk) to a macOS Carbon virtual keycode.
 // Returns false for unmapped keys (explicitly avoiding defaulting to 0 == kVK_ANSI_A).
 bool VkToMacKeyCode(unsigned vk, uint32_t& outKeyCode);
 
-// Maps a macOS virtual keycode back to a Windows virtual-key code (0 if unmapped).
+// Maps a macOS virtual keycode back to a portable virtual-key code (0 if unmapped).
 unsigned MacKeyCodeToVk(uint16_t macKeyCode);
 
-// Maps hotkeys::kWin / kCtrl / kAlt / kShift to Carbon cmdKey / controlKey / optionKey / shiftKey.
+// Maps hotkeys::kCmd / kCtrl / kAlt / kShift to Carbon cmdKey / controlKey / optionKey / shiftKey.
 uint32_t ModsToCarbonMods(unsigned mods);
 
 // Formats a combo for native macOS UI using Command (⌘), Control (⌃), Option (⌥), Shift (⇧).

@@ -7,7 +7,7 @@
 using Bytes = std::vector<std::uint8_t>;
 
 int main() {
-    // Captured from a Marshall EMBERTON II right after the stream opened (two reads on Windows).
+    // Captured from a Marshall EMBERTON II right after the stream opened (two reads on the host).
     const Bytes model = { 0x03, 0x01, 0x00, 0x03, 0x15, 0xae, 0x46 };
     const Bytes address = { 0x03, 0x02, 0x00, 0x06, 0x74, 0xc4, 0x92, 0xcd, 0xb2, 0x7c };
 

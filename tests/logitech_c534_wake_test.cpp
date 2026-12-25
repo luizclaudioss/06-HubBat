@@ -48,19 +48,11 @@ void Error(const std::vector<BYTE>& req, BYTE code) {
 
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-#ifdef _WIN32
-    h_ = reinterpret_cast<HANDLE>(1);
-#else
     fd_ = 1;
-#endif
     return true;
 }
 void HidDev::Close() {
-#ifdef _WIN32
-    h_ = INVALID_HANDLE_VALUE;
-#else
     fd_ = -1;
-#endif
 }
 void HidDev::Flush() { if (ok()) pending.clear(); }
 bool HidDev::Write(const std::vector<BYTE>& r, int timeout) {

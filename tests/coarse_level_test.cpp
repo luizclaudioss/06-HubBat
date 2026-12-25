@@ -1,4 +1,4 @@
-// Coarse battery levels (XInput, Switch Pro) are shown as text, never as a made-up percentage.
+// Coarse battery levels (gamepad, Switch Pro) are shown as text, never as a made-up percentage.
 #include "../src/coarse_level.h"
 
 #include <cassert>
@@ -6,8 +6,8 @@
 
 int main() {
     using namespace coarse_level;
-    // Third-party pads in XInput mode show up as a wired Xbox 360 pad (Flydigi Dune Fox / Direwolf 3)
-    // or behind the 360 wireless receiver: Windows.Gaming.Input has no real battery for them.
+    // Third-party pads in gamepad mode show up as a wired Xbox 360 pad (Flydigi Dune Fox / Direwolf 3)
+    // or behind the 360 wireless receiver: the host.Gaming.Input has no real battery for them.
     assert(!WgiHasRealBattery(0x045E, 0x028E));
     assert(!WgiHasRealBattery(0x045E, 0x0719));
     assert(!WgiHasRealBattery(0x045E, 0x02A1));

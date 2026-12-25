@@ -10,7 +10,7 @@ The keyboard does show a level over Bluetooth.
 
 ## Hardware
 
-`BatteryHub.exe --dump` on the receiver:
+`BatteryHub --dump` on the receiver:
 
 ```text
 1A2C:7FFF   0  0001:0006     65   2   0   2.4G Wireless Device
@@ -65,7 +65,7 @@ work; only the output report is left.
 ## Why it is silent: the channel only carries writes
 
 The AULA firmware was reverse-engineered by the [OpenALUA](https://github.com/shengengfun/OpenALUA)
-project from the official tool (`ShinetekTools.exe`): `HidD_SetFeature` / `HidD_GetFeature` /
+project from the official tool (`the vendor tool`): `SetFeature` / `GetFeature` /
 `HidD_SetOutputReport` / `WriteFile` were hooked with frida and the binary was disassembled. Its
 [PROTOCOL.md § 9](https://github.com/shengengfun/OpenALUA/blob/main/docs/PROTOCOL.md) documents
 this exact dongle (same IDs, same `iface=2 usage_page=0xFF01 usage=0x0001 in=65 out=65 feat=0`)
@@ -94,11 +94,11 @@ sends. The keyboard is left unlisted on purpose.
 
 Over Bluetooth the keyboard enumerates as a **different device** (an AULA F3009 shows
 `046D:B34C`) with no `FF01` vendor collection but with the standard GATT services, including
-**Battery Service `0x180F`**. Windows caches that level in the device property
+**Battery Service `0x180F`**. the host caches that level in the device property
 `{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2`, which the generic Bluetooth fallback in
 [`src/drivers/generic.cpp`](../src/drivers/generic.cpp) already reads.
 
-So the keyboard can appear in the taskbar with its level, without any new driver, as soon as it
+So the keyboard can appear in the menu bar with its level, without any new driver, as soon as it
 is paired over Bluetooth and its firmware implements `0x180F`. Two caveats:
 
 - The Bluetooth link is separate from the dongle. Switching the keyboard to Bluetooth removes the
@@ -114,8 +114,8 @@ on a channel that cannot reply.
 ## Reproduction
 
 ```bat
-BatteryHub.exe --list
-BatteryHub.exe --dump
+BatteryHub --list
+BatteryHub --dump
 ```
 
 Then, while the keyboard is awake in 2.4 GHz mode:
@@ -125,7 +125,7 @@ Then, while the keyboard is awake in 2.4 GHz mode:
    Every write succeeds and nothing comes back.
 3. Leave the handle open without writing: nothing is pushed either.
 
-To see the level instead, switch the keyboard to Bluetooth, pair it, and confirm that Windows
+To see the level instead, switch the keyboard to Bluetooth, pair it, and confirm that the host
 itself shows a percentage in Settings > Bluetooth & devices.
 
 ## Credits

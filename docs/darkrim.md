@@ -2,7 +2,7 @@
 
 Hardware-tested on `3654:6901`, manufacturer `Jieli Technology`, release `0100`.
 Use interface **3**, usage `FF02:0002`, unnumbered 64-byte input/output payloads
-(65-byte Windows HID report sizes). Interface 4 also has `FF02:0002`, but uses
+(65-byte the host HID report sizes). Interface 4 also has `FF02:0002`, but uses
 report ID 2 and did not answer this protocol; it is deliberately excluded.
 
 Protocol source: the official [PC Hub download](https://app.darkrim.net/hub/zh.html),

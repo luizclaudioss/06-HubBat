@@ -1,5 +1,5 @@
 #pragma once
-// Rules of the auto-detect pass (autodetect.cpp) that need no hardware. Kept free of Win32 so a
+// Rules of the auto-detect pass (autodetect.cpp) that need no hardware. Kept free of platform so a
 // unit test can check them.
 #include <algorithm>
 #include <cstdint>

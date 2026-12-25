@@ -47,10 +47,10 @@ bool HidDev::OpenFeatureOnly(const HidColl& c) {
     ++opens;
     if (!openOk) return false;
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::SetFeature(const std::vector<BYTE>& data) {
     auto expected = std::vector<BYTE>(64, 0);
     expected[0] = 0x0E;

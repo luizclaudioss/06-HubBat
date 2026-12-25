@@ -82,7 +82,7 @@ void CheckRequests() {
 }
 }  // namespace
 
-// Scripted HID layer. No Win32 handle is opened and no device settings are changed.
+// Scripted HID layer. No platform handle is opened and no device settings are changed.
 bool HidDev::Open(const HidColl& c) {
     ++opens;
     cloud2Kingston = c.vid == 0x0951 && c.pid == 0x1718;
@@ -145,7 +145,7 @@ int main() {
     assert(ctx.out[0].name == L"HyperX Cloud Flight S");
     assert(ctx.out[0].percent == 41 && !ctx.out[0].charging);
 
-    // Windows enumerates two Consumer Control collections as well as FF13.
+    // the host enumerates two Consumer Control collections as well as FF13.
     // Only the vendor control collection should be opened; do not double-count a headset.
     ctx = Poll({ Collection(0x16EA, 0x000C), Collection(0x16EA, 0x000C, 1, 2, 0),
                  flightS, flightS }, Device(88));
@@ -203,7 +203,7 @@ int main() {
     assert(ctx.out[0].percent == 76 && !ctx.out[0].charging);
     assert(ctx.IsClaimed(0x0951, 0x1718));
 
-    // Windows also lists a Consumer Control collection with 62/62 reports for this dongle: it does not
+    // the host also lists a Consumer Control collection with 62/62 reports for this dongle: it does not
     // answer, so it must not be claimed and the headset must not be counted twice.
     ctx = Poll({ Collection(0x1718, 0x000C), Collection(0x1718) }, Device(64));
     assert(opens == 2 && ctx.out.size() == 1 && ctx.out[0].percent == 64);

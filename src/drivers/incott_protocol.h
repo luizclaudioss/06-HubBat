@@ -1,6 +1,6 @@
 #pragma once
 // Incott status decoding (PixArt 093A:522C dongle / 622C cable, vendor collection FF05:0001), kept free of
-// Win32 so tests can feed captured frames. Byte indexes below include the report id 09 at [0].
+// platform so tests can feed captured frames. Byte indexes below include the report id 09 at [0].
 //  * Input report 09 is the status the mouse itself pushes, every few seconds while it is awake. Packed
 //    layout (firmware 1.3.8 / 1.4.x): [1] percent | charging << 7, [2] rate | dpi tier << 4,
 //    [3] debounce | slot << 6, [4..6] current DPI, [7] motion sync | LOD << 4. Older firmware behind a 1K

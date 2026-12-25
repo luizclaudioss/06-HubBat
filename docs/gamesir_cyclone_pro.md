@@ -3,12 +3,12 @@
 ## Why the controller showed as a full Xbox controller
 
 The Cyclone Pro (model T4cp) plays through a 2.4 GHz dongle, `3537:1015`. The dongle presents itself
-to Windows as a wired Xbox 360 controller (XUSB, `Xbox 360 Controller for Windows`). XInput answers
-its battery query with "Full", so the XInput fallback listed it as `Xbox controller 1` at 100%
+to the host as a wired Xbox 360 controller (XUSB, `Xbox 360 Controller for the host`). gamepad answers
+its battery query with "Full", so the gamepad fallback listed it as `Xbox controller 1` at 100%
 whatever the real charge was.
 
 The dongle carries no battery information:
-- its only HID collection is the XInput game controller (`HID\VID_3537&PID_1015&IG_00`)
+- its only HID collection is the gamepad game controller (`HID\VID_3537&PID_1015&IG_00`)
 - it has no vendor-defined collection like the Nova (`FF7A`) or the Cyclone 2 (`FFF0`)
 
 ## Where the level is
@@ -34,7 +34,7 @@ Byte 18 is the battery in percent (0-100), or `FF` while charging. No level is r
 charges, so the last known percentage is kept and shown with the charging bolt.
 
 The pad also has service `0xFF10`, which is GameSir's firmware-update channel. The driver never opens
-it. The pad has no standard Battery Service (`0x180F`), which is why Windows' Bluetooth page and
+it. The pad has no standard Battery Service (`0x180F`), which is why the host' Bluetooth page and
 the Bluetooth fallback show no level for it.
 
 Source: [GameSirBattery](https://github.com/bpbp-boop/GameSirBattery), where the protocol was
@@ -42,12 +42,12 @@ worked out from GameSir's Android app (`BluetoothLeService`, "get base info").
 
 ## How the driver works
 
-`src/drivers/gamesir_ble.cpp`, called before the XInput fallback:
+`src/drivers/gamesir_ble.cpp`, called before the gamepad fallback:
 
 1. **Find the pad.** It looks up device interfaces of class `{00008650-0000-1000-8000-00805F9B34FB}`.
-   Windows creates one for each GATT service of a paired BLE device. It only uses those whose parent
+   the host creates one for each GATT service of a paired BLE device. It only uses those whose parent
    `BTHLE\DEV_…` node is named `GameSir-Cyclone…`.
-2. **Read the battery.** It opens that service with the Win32 GATT API (`bluetoothleapis.h`,
+2. **Read the battery.** It opens that service with the platform GATT API (`bluetoothleapis.h`,
    `-lbluetoothapis`), subscribes to `0x865F` and writes `01 01`. It waits up to 3 seconds for the
    reply, then switches notifications back off.
 3. **Keep the poll fast.** The BLE connection can take seconds, or time out while the pad is
@@ -58,14 +58,14 @@ worked out from GameSir's Android app (`BluetoothLeService`, "get base info").
    - only the first poll of a run waits for the thread, once, with an absolute 4-second deadline,
      so the level shows on start and in `--list`
 4. **Hide the fake Xbox entry.** When the dongle is present, the driver claims `3537:1015`:
-   - the Windows.Gaming.Input path now skips claimed vendor/product ids
-   - the XInput path gets each slot's vendor/product id from `XInputGetCapabilitiesEx` (xinput1_4
+   - the the host.Gaming.Input path now skips claimed vendor/product ids
+   - the gamepad path gets each slot's vendor/product id from `XInputGetCapabilitiesEx` (xinput1_4
      ordinal 108) and skips claimed ones
-   - when that export is missing, XInput behaves as before
+   - when that export is missing, gamepad behaves as before
 
 ## Tested hardware
 
-Windows 11, Cyclone Pro on its dongle (`3537:1015`), paired once over Bluetooth, on 2026-11-18:
+macOS, Cyclone Pro on its dongle (`3537:1015`), paired once over Bluetooth, on 2026-11-18:
 
 ```text
 GameSir Cyclone Pro  [2.4 GHz receiver (battery over Bluetooth LE)]  100%   (gamesir-ble:A05A598D2224)
@@ -76,7 +76,7 @@ shown for the pad.
 
 ## Limitations
 
-- **Pairing:** the pad must be paired with Windows once (Settings > Bluetooth & devices > Add device >
+- **Pairing:** the pad must be paired with the host once (Settings > Bluetooth & devices > Add device >
   Bluetooth > `GameSir-Cyclone Pro`). Unpaired pads have no GATT device interface. Pairing adds
   Bluetooth gamepad entries, but these send no input while the pad plays through the dongle.
 - **Bluetooth required:** the PC needs Bluetooth LE.

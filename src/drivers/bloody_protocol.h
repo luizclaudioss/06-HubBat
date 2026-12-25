@@ -1,6 +1,6 @@
 #pragma once
 // Bloody Wireless M-Esport mice (R72 / R73 / R76 / R77 series, VID 0x1956, E-Signal platform).
-// Kept independent of Win32 so captured frames can be checked without hardware.
+// Kept independent of platform so captured frames can be checked without hardware.
 //
 // Source: Bloody Wireless M-Esport Editor (2026.0908), ESAPI.dll and embedded VendorConfig.ini
 // (GetFirmwareVersion, setUiReadyForNotify, m_onVendorRecv). Verified live on a Bloody R72 Ultra

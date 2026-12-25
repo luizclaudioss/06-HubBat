@@ -1,119 +1,46 @@
 # Contributing
 
+BatteryHub is a native macOS application written in C++17 and Objective-C++ (`-fobjc-arc`) using Apple system frameworks only.
+
 ## Reporting whether a device works
 
-Most drivers were written from protocol documentation and could not be tested on every model.
+Most drivers are written from protocol documentation and cannot be tested on every model.
 Please open an issue with:
 
-- the device name, and whether it is connected by receiver, cable or Bluetooth
-- the output of `BatteryHub.exe --list`
-- the output of `BatteryHub.exe --dump`
-- what the vendor's own software shows as the battery level
+- the device name and connection mode (2.4 GHz receiver, USB cable, or Bluetooth)
+- the output of `build/macos/BatteryHub.app/Contents/MacOS/BatteryHub --list`
+- the output of `build/macos/BatteryHub.app/Contents/MacOS/BatteryHub --dump`
+- what the vendor's software reports as the battery level
 
-## Adding a device
+## Adding a device driver
 
-1. Run `BatteryHub.exe --dump` and find your device's vendor and product IDs, and the
-   vendor-defined collections (usage page `FFxx`) with their report sizes.
-2. Find the battery protocol. Good places to look: HeadsetControl, OpenRazer, Solaar, rivalcfg,
-   OpenRGB, OpenLinkHub, or a USB capture of the vendor software (Wireshark + USBPcap).
-3. If the vendor already has a driver in `src/drivers/`, add the product ID (and any differences) there.
-   Otherwise create `src/drivers/<vendor>.cpp`:
-
-   ```cpp
-   #include "drivers.h"
-
-   void PollAcme(PollContext& ctx) {
-       for (auto [vid, pid] : ctx.Products(0x1234)) {           // unclaimed products of this vendor
-           for (const HidColl* c : ctx.Find(vid, pid, [](const HidColl& c) { return c.page() == 0xFF00; })) {
-               HidDev d;
-               if (!d.Open(*c)) continue;
-               std::vector<BYTE> r;
-               if (!d.Write({ 0x01, 0x02 }) || d.Read(r, 500) < 3) continue;   // hidapi-style buffers
-               DeviceStatus s;
-               s.key = L"acme:" + Hex4(pid);
-               s.name = HidProduct(*c);
-               s.kind = DeviceKind::Mouse;
-               s.via = L"2.4 GHz receiver";
-               s.percent = Clamp100(r[2]);
-               ctx.Add(s, vid, pid);
-               break;
-           }
-       }
-   }
-   ```
-
-4. Declare the function in `src/drivers/drivers.h`, call it from `PollAllDevices()` in
-   `src/devices.cpp` (before the generic fallbacks). `build.bat` and the Makefile pick up new files automatically.
-5. Update the device table in `README.md`.
-
-### Rules for drivers
-
-- **Read-only:** only send requests that read state. Never change settings, lighting or modes.
-  The one exception is the opt-in **Headset controls (HeadsetControl)** option (off by default): it runs
-  `headsetcontrol.exe` with a fixed setting only when the user clicks it in a headset's menu
-  (`src/headset_settings.h`, `src/drivers/headsetcontrol.cpp`). Polling, drivers and anything automatic
-  stay read-only; don't add settings that are sent on a poll, a timer, at startup or on reconnect.
-- **Exact matching:** only talk to devices you recognise by vendor and product ID, or by a
-  vendor-specific collection that is unique to the protocol.
-- **Always time out:** a missing device must not stall the poll for more than about a second.
-  Passive protocols may need longer to cover a documented push interval (for example, Delux and
-  Rapoo). Keep a single absolute deadline of at most 4 seconds per matching collection, do not
-  restart it for unrelated reports, and document why the exception is needed.
-- **Credit sources:** cite where the protocol comes from in a comment at the top of the file.
+1. Run `BatteryHub --dump` and note your device's vendor/product IDs and vendor-defined HID collections (`FFxx`).
+2. Document the battery protocol (cite the source in a comment at the top of the driver file).
+3. If the vendor already has a driver in `src/drivers/`, extend it; otherwise add `src/drivers/<vendor>.cpp`:
+   - Send **read-only** battery queries only. Never change device settings, lighting, or firmware.
+   - Match devices strictly by vendor/product ID (or a protocol-specific HID collection).
+   - Always use bounded timeouts (about 1 second per query; up to 4 seconds with a single absolute deadline for documented passive push protocols).
+4. Declare the function in `src/drivers/drivers.h` and call it from `PollAllDevices()` in `src/macos/devices_macos.mm`. `macos/Makefile.macos` automatically compiles all `src/drivers/*.cpp` files.
+5. Add unit/mocked-driver tests in `tests/` and register them in `macos/Makefile.macos`.
 
 ## Translations
 
-A language is one UTF-8 text file in `lang/` (copy `lang/_template.txt`, fill in `@code`, `@name` and the phrases). It is built into the app automatically. New UI text in the code goes through `T(L"...")`, or `TF(L"... {name} ...", { { L"name", value } })` when it contains values; never build translated sentences from pieces. After adding phrases, add them to `lang/_template.txt` too.
+Each language is a UTF-8 file in `lang/` (copy `lang/_template.txt`, fill in `@code`, `@name`, and phrase translations). User-visible text in code goes through `T(L"...")` or `TF(L"... {name} ...", { { L"name", value } })`.
 
-## Code style
+## Code Style & Architecture
 
-C++17, Win32 only, no third-party dependencies. Keep the binary small. Format roughly as the
-existing code does (4-space indent, 120-column lines).
+- C++17 and Objective-C++ (ARC) targeting macOS 13.0+.
+- Apple Clang and macOS system frameworks (`/System/Library/` and `/usr/lib/`) only—zero third-party runtime dependencies.
+- 4-space indentation; keep headers self-contained and free of compiler warnings under `-Wall -Wno-missing-field-initializers`.
 
-## Windows updater development
+## Building and Testing
 
-The updater is Windows-only and uses WinHTTP, BCrypt and the existing Inno Setup installer.
-Keep update status exclusively in the menu. Do not add update icons, badges, battery tooltip
-changes, balloons, toasts or automatic dialogs. Device polling runs separately from network work.
+```sh
+./build-macos.sh          # Build build/macos/BatteryHub.app
+./build-macos.sh test     # Run all macOS and portable unit/integration tests
+./build-macos.sh verify   # Verify arch, linkage, plist, codesign, CLI, and app lifecycle
+```
 
-Build version and channel are shared by C++ and the Windows resource through generated
-`build/version.h`. Use `make VERSION=1.2.3 CHANNEL=test` or `build.bat 1.2.3 test` for local
-testing; `dev` is the default and `stable` enables official release checks. Version components
-must fit 0..65535. Only the official repository's release-tag workflow selects stable
-automatically. Do not turn a fork build into an official update channel accidentally.
+## Pull Request Safety
 
-Run `make test VERSION=1.2.3 CHANNEL=test` for existing device tests plus strict release parsing,
-version ordering, check scheduling, real SHA-256 file checks, argument quoting and helper guards.
-Updater regressions also cover cancellation at download completion, dialog guards and failure
-to configure HTTP timeouts/redirect restrictions. The Windows test includes the implementations,
-following the existing Linux backend test pattern, and substitutes HTTP sending so these tests
-cannot contact GitHub. No test-only controller entry points are added to production.
-Individual targets are `make test-update-core` and `make test-update-win`. Native updater tests
-link the application resource to activate Common Controls v6. Tests use local data and do not
-download, elevate, install or change the user's startup settings. The application's production
-endpoint cannot be overridden for tests.
-
-Before packaging, run
-`powershell -NoProfile -File scripts/verify-windows-version.ps1 -ExpectedVersion 1.2.3`.
-`installer/build-installer.ps1 -Version 1.2.3` also runs this check before downloading dependencies.
-The `/WBUPDATE=1` installer path preserves existing startup/settings. The app starts the verified
-setup directly (elevating only a global setup) with `/WBRELAUNCH=1`; setup closes the app, installs,
-and starts it again as the original user with `--update-finished=1` (or `=0` if setup did not
-complete), and that instance reports the result. The app never copies or renames its own exe.
-WinHTTP handles belong to the worker; cancellation is cooperative between finite-timeout calls.
-Final app shutdown joins that worker and can therefore wait for an in-flight network timeout.
-
-For a release review, use a disposable Windows account or VM to exercise two real installer
-versions, per-user/global scope, UAC cancellation, startup on/off, custom paths, setup failure
-and relaunch. Unit tests and compiling a package do not verify those installer effects. Visual
-menu/theme review and real installer/UAC end-to-end checks remain manual release gates; do not
-mark them passed unless actually observed. Never test by overwriting the daily user's install.
-
-## Automatic safety check
-
-Every pull request is scanned by the "PR safety check" for things this app should never do (network
-access, launching programs, reading keyboard/clipboard/screen, startup entries, binaries, build or
-release changes). A flag is not a rejection: just explain the flagged lines in the PR description.
-
-Using AI tools is fine, but please remove `Co-authored-by` lines that credit them (for example
-`Co-authored-by: Claude ...`) from your commit messages. The check fails while they are present.
+Pull requests are checked for unintended network access, process execution, clipboard/screen reads, startup entries, binaries, or build/release pipeline changes. Explain any flagged items in the PR description.

@@ -1,7 +1,7 @@
 #pragma once
 // Per-device choices made in a device's menu: its own icon, icon colour, glow, red-warning level, "battery only",
 // the connection it is joined to, and when it was last seen (for forgetting devices gone for 7 days).
-// Stored in one REG_MULTI_SZ, "DevicePrefs" under HKCU\Software\WirelessBattery: one entry per device,
+// Stored under "DevicePrefs" in hubbat preferences: one entry per device,
 // "<device key>\t<field>=<value>\t<field>=<value>...". Unknown fields are kept as they are.
 #include <map>
 #include <string>
@@ -11,7 +11,7 @@ namespace device_prefs {
 
 struct Prefs {
     std::wstring icon;        // custom icon file (ICO, PNG, BMP, GIF, JPEG); empty = the built-in glyph
-    int color = -1;           // icon colour 0xRRGGBB; -1 = automatic (taskbar text, or the brand's with brand colours)
+    int color = -1;           // icon colour 0xRRGGBB; -1 = automatic (menu bar text, or the brand's with brand colours)
     bool glow = false;        // soft glow around the icon in its colour
     int warn = 0;             // red at or below this level (5..50); 0 = the default 15%
     bool batteryOnly = false; // no history, statistics or forecast: only the level is shown

@@ -1,6 +1,6 @@
 #pragma once
-// Passive Rapoo status reports, including the report ID (hidapi/Win32 convention).
-// Kept independent of Win32 so captured frames can be checked without a mouse.
+// Passive Rapoo status reports, including the report ID (hidapi/platform convention).
+// Kept independent of platform so captured frames can be checked without a mouse.
 #include <cstddef>
 #include <cstdint>
 

@@ -1,7 +1,7 @@
 # NuPhy WH80 (USB cable and Bluetooth)
 
 Hardware tested with `19F5:A011`, firmware release `0116`, interface 1,
-usage `0001:0000`, unnumbered 64-byte input/output payloads (65 bytes in Windows HID caps).
+usage `0001:0000`, unnumbered 64-byte input/output payloads (65 bytes in the host HID caps).
 
 Protocol source: [NuPhyIO](https://drive.nuphy.io/), bundle `main.b3fb29e0.js`,
 SDK `getBatteryState(0)`, `getDataPackage`, and `createCommand`.
@@ -34,8 +34,8 @@ advertises a user-visible name such as `NuPhy WH80 - 1`. It exposes two keyboard
 collections and a mouse collection. The generic HID heuristic prioritizes mice,
 so add this exact Bluetooth ID to the existing keyboard overrides.
 
-Battery reporting continues to use the Windows Bluetooth battery property.
-After unplugging USB, Windows reported **95%** on the attached keyboard. An
+Battery reporting continues to use the the host Bluetooth battery property.
+After unplugging USB, the host reported **95%** on the attached keyboard. An
 uncached read of standard GATT Battery Level (`180F` / `2A19`) also returned
 **95%** directly from the keyboard. This
 is a separate device/transport reading from the wired 100% observation; do not

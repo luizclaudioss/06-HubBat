@@ -1,6 +1,6 @@
 #pragma once
 // Plausibility rules for battery levels read through the generic paths (the HID battery usage and
-// Windows' Bluetooth battery property), where the device itself is not known to any driver.
+// the host' Bluetooth battery property), where the device itself is not known to any driver.
 
 namespace battery_sanity {
 

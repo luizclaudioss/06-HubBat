@@ -95,7 +95,7 @@ Reading Read(std::map<BYTE, std::vector<std::vector<BYTE>>> replies) {
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production reader is linked unchanged.
+// Stand-ins for the platform HID transport. The production reader is linked unchanged.
 bool HidDev::Open(const HidColl& collection) {
     c_ = collection;
     return true;

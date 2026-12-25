@@ -7,7 +7,7 @@
 //   Reply on the same collection: [08][72][status][seq][00][cmd][01][value]...; status FF = error.
 //   No reply = the mouse is asleep or switched off (moving it brings the reading back).
 // From github.com/HeyOkay/HaloBattery PR #350 (providers/atk_bitmouse.py; verified by a VXE R1 owner on
-// Windows: the level matches ATK's app, charging follows the cable) and github.com/qwr79/mouse-battery.
+// the host: the level matches ATK's app, charging follows the cable) and github.com/qwr79/mouse-battery.
 //
 // ATK Zero uses the same 64-byte framing on FF05:0001, with target 00 for the 1154 cable or 01 for
 // the 124F / 1155 8K receivers. Only status 00 is fresh. Command 07 reads the level on either link,

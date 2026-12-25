@@ -3,7 +3,7 @@
 //
 // Two transports are decoded here:
 //   1. Apple Accessory Protocol (AAP) over Bluetooth Classic L2CAP PSM 0x1001, exposed to
-//      user mode via Windows AAP kernel bridge drivers (NTPodsAAP / PodPilotAap / MagicAAP).
+//      user mode via the host AAP kernel bridge drivers (NTPodsAAP / PodPilotAap / MagicAAP).
 //      Reports true 1%-granular battery levels for single-battery headsets and dual earbuds + case.
 //      Protocol details from librepods (docs/AAP Definitions.md), arctumn/ntpods, kylianxdev/Earlo,
 //      and FIocker/aap-head-tracker.

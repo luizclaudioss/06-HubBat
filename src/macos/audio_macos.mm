@@ -1,5 +1,3 @@
-#ifdef __APPLE__
-
 #import "audio_macos.h"
 #include "../platform_compat.h"
 
@@ -514,7 +512,7 @@ bool Watch(WatchCallback cb) {
         return true;
     }
     g_watch.cb = std::move(cb);
-    g_watch.queue = dispatch_queue_create("com.github.krisgfx9.WirelessBattery.audioWatch", DISPATCH_QUEUE_SERIAL);
+    g_watch.queue = dispatch_queue_create("local.hubbat.app.audioWatch", DISPATCH_QUEUE_SERIAL);
     if (!g_watch.queue) return false;
     g_watch.watching = true;
 
@@ -809,4 +807,3 @@ bool SendPrev() {
 
 }  // namespace now_playing
 
-#endif  // __APPLE__

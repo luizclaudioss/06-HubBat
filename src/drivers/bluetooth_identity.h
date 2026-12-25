@@ -1,5 +1,5 @@
 #pragma once
-// Bluetooth device identity is its Windows device-container ID, not its display name.
+// Bluetooth device identity is its device-container ID, not its display name.
 // Keep the legacy name-based fallback only for devices reported by other drivers
 // (e.g. vendor drivers), while allowing two Bluetooth controllers with identical names.
 #include "../devices.h"
@@ -12,7 +12,7 @@ inline bool SamePhysicalDevice(const DeviceStatus& a, const DeviceStatus& b) {
     return !a.btContainer.empty() && a.btContainer == b.btContainer;
 }
 
-// The Bluetooth name of a device a vendor driver already reports as `vendorName`. Windows lets the user
+// The Bluetooth name of a device a vendor driver already reports as `vendorName`. macOS lets the user
 // rename a Bluetooth device, which often keeps the model and adds an owner after " - ":
 // "Jabra Evolve3 85" over its USB cable is "Jabra Evolve3 85 - Office" over Bluetooth. Case is ignored.
 inline bool IsSameDeviceName(const std::wstring& vendorName, const std::wstring& btName) {

@@ -6,7 +6,7 @@
 //   error    ...                                              | FF   idx       fn<<4|sw  code
 // Root (index 0) getFeature(0x0104 CenturionBatterySoc) gives the battery feature index (2 on the
 // tested unit, version 3); its function 0 returns [level %][next level %][charging state], charging
-// state 1 or 2 = charging (same layout as HeadsetControl's Centurion parser). Error 5 = no such feature.
+// state 1 or 2 = charging (same layout as reference protocol's Centurion parser). Error 5 = no such feature.
 // Source: USB-level capture of G HUB 2026.11 talking to the headset (G HUB showed 40 %, the reply
 // said 41), then reproduced with these two read-only requests only. Our software id 0xB keeps
 // replies apart from G HUB (0xD) and other apps (0xF). Both requests share one deadline.

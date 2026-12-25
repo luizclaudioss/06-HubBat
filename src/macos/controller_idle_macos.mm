@@ -1,5 +1,3 @@
-#ifdef __APPLE__
-
 #import "audio_macos.h"
 #include "../controller_idle_model.h"
 #include "../hid.h"
@@ -103,6 +101,29 @@ std::string ExtractInstanceToken(const std::wstring& path) {
 }
 
 IOHIDDeviceRef CreateMatchingHidDevice(const HidColl& target) {
+    if (target.registryId != 0) {
+        CFMutableDictionaryRef match = IORegistryEntryIDMatching(target.registryId);
+        if (match) {
+            io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+            if (svc != IO_OBJECT_NULL) {
+                CFTypeRef vRef = IORegistryEntryCreateCFProperty(svc, CFSTR(kIOHIDVendorIDKey), kCFAllocatorDefault, 0);
+                CFTypeRef pRef = IORegistryEntryCreateCFProperty(svc, CFSTR(kIOHIDProductIDKey), kCFAllocatorDefault, 0);
+                int64_t vid = 0, pid = 0;
+                CfNumToInt64(vRef, vid);
+                CfNumToInt64(pRef, pid);
+                if (vRef) CFRelease(vRef);
+                if (pRef) CFRelease(pRef);
+                if ((USHORT)vid == target.vid && (USHORT)pid == target.pid) {
+                    IOHIDDeviceRef dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc);
+                    IOObjectRelease(svc);
+                    if (dev) return dev;
+                } else {
+                    IOObjectRelease(svc);
+                }
+            }
+        }
+    }
+
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iter) != KERN_SUCCESS ||
         iter == IO_OBJECT_NULL)
@@ -410,6 +431,29 @@ struct Disconnector::Impl {
             readers_.push_back(std::move(r));
         }
         lastActivity_ = std::move(seen);
+        UpdateCheckTimer();
+    }
+
+    void UpdateCheckTimer() {
+        if (!loop_) return;
+        if (readers_.empty()) {
+            if (checkTimer_) {
+                CFRunLoopTimerInvalidate(checkTimer_);
+                CFRelease(checkTimer_);
+                checkTimer_ = nullptr;
+            }
+        } else if (!checkTimer_) {
+            CFRunLoopTimerContext timerCtx{};
+            timerCtx.info = this;
+            CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + kCheckIntervalSec,
+                kCheckIntervalSec, 0, 0, &Impl::OnCheckTimer, &timerCtx);
+            if (timer) {
+                CFRunLoopTimerSetTolerance(timer, 2.0);
+                CFRunLoopAddTimer(loop_, timer, kCFRunLoopDefaultMode);
+                checkTimer_ = timer;
+            }
+        }
     }
 
     void Check() {
@@ -472,19 +516,12 @@ struct Disconnector::Impl {
         CFRunLoopSourceRef rescan = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &rescanCtx);
         CFRunLoopAddSource(rl, rescan, kCFRunLoopDefaultMode);
 
-        CFRunLoopTimerContext timerCtx{};
-        timerCtx.info = this;
-        CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
-            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + kCheckIntervalSec,
-            kCheckIntervalSec, 0, 0, &Impl::OnCheckTimer, &timerCtx);
-        CFRunLoopAddTimer(rl, timer, kCFRunLoopDefaultMode);
-
         {
             std::lock_guard<std::mutex> lk(runMu_);
             loop_ = rl;
             keepalive_ = keep;
             rescan_ = rescan;
-            checkTimer_ = timer;
+            checkTimer_ = nullptr;
             initialized_ = true;
             initCv_.notify_all();
         }
@@ -493,15 +530,19 @@ struct Disconnector::Impl {
         CFRunLoopRun();
 
         CloseAllReaders();
+        CFRunLoopTimerRef timerToRelease = nullptr;
         {
             std::lock_guard<std::mutex> lk(runMu_);
+            timerToRelease = checkTimer_;
             checkTimer_ = nullptr;
             rescan_ = nullptr;
             keepalive_ = nullptr;
             loop_ = nullptr;
         }
-        CFRunLoopTimerInvalidate(timer);
-        CFRelease(timer);
+        if (timerToRelease) {
+            CFRunLoopTimerInvalidate(timerToRelease);
+            CFRelease(timerToRelease);
+        }
         CFRunLoopRemoveSource(rl, rescan, kCFRunLoopDefaultMode);
         CFRunLoopRemoveSource(rl, keep, kCFRunLoopDefaultMode);
         CFRelease(rescan);
@@ -601,4 +642,3 @@ void Disconnector::Configure(int intervalMin, std::vector<Target> targets) {
 
 }  // namespace controller_idle
 
-#endif  // __APPLE__

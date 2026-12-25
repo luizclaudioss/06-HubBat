@@ -8,7 +8,7 @@
 // Battery features: 0x1004 unified battery, 0x1000 battery level, 0x1001 battery voltage,
 // 0x1F20 ADC measurement (headsets). HID++ 1.0 devices: registers 0x0D and 0x07.
 // References: Logitech HID++ 2.0 specification drafts, github.com/pwr-Solaar/Solaar,
-// github.com/Sapd/HeadsetControl (headset voltage calibration); PRO X Wireless: G HUB's power model
+// github.com/Sapd/reference protocol (headset voltage calibration); PRO X Wireless: G HUB's power model
 // for 046D:0ABA (pro_headset/pro_x_wireless_headset_battery.xml), checked against G HUB (#3434).
 #include "drivers.h"
 
@@ -21,7 +21,7 @@ namespace {
 
 // Products that HID++ has reported a battery for in this session. They stay claimed when a later
 // read fails (a sleepy Bluetooth keyboard can miss one), so PollBluetooth does not list the same
-// device a second time under its Windows container id; the HID++ entry's grace period covers the gap.
+// device a second time under its the host container id; the HID++ entry's grace period covers the gap.
 std::set<USHORT> g_hidppSeen;
 
 constexpr BYTE kSwId = 0x0D;  // our software id; replies to other apps (G HUB, Options+) carry theirs
@@ -103,7 +103,7 @@ int LiIonPercent(int mv) {
     return Interpolate(mv, v, p, 13);
 }
 
-// Voltage -> % for G headsets (HeadsetControl and G HUB power models).
+// Voltage -> % for G headsets (reference protocol and G HUB power models).
 int HeadsetPercent(USHORT pid, int mv) {
     static const int g533v[] = { 4200, 3850, 3790, 3750, 3680, 3330 }, g533p[] = { 100, 50, 30, 20, 5, 0 };
     static const int g535v[] = { 4175, 3817, 3766, 3730, 3664, 3310 }, g535p[] = { 100, 50, 30, 20, 5, 0 };

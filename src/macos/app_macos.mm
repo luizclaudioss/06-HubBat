@@ -1,9 +1,9 @@
-#ifdef __APPLE__
-
 #import "audio_macos.h"
 #import "hotkeys_macos.h"
+#import "poll_cache.h"
 #import "storage_macos.h"
 #import "ui_macos.h"
+#import "watch_sync_macos.h"
 
 #include "../alert_rules.h"
 #include "../app_version.h"
@@ -31,7 +31,6 @@
 #include "../refresh_policy.h"
 #include "../runtime_estimate.h"
 #include "../status_json.h"
-#include "../update_core.h"
 #include "../voltage_charge.h"
 
 #import <AppKit/AppKit.h>
@@ -45,6 +44,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <signal.h>
+
+// Implemented in bt_macos.mm
+void InvalidateBtCaches();
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -85,10 +88,7 @@ constexpr int kIconColors[] = { 0xE81123, 0xF7630C, 0xFFB900, 0x16C60C, 0x0078D4
 const wchar_t* const kIconColorNames[] = { L"Red", L"Orange", L"Yellow", L"Green", L"Blue", L"Teal", L"Purple", L"Pink" };
 constexpr int kWarnLevels[] = { 50, 40, 30, 20, 15, 10, 5 };
 
-const char* kBundleId = "com.github.krisgfx9.WirelessBattery";
-const char* kReleasesUrl = "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases";
-const char* kSponsorsUrl = "https://github.com/sponsors/krisgfx9";
-const char* kDeviceRequestUrl = "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/new?template=device-request.yml";
+const char* kBundleId = "local.hubbat.app";
 
 // ---- Helpers & Path Scoping ---------------------------------------------------------------------
 
@@ -178,16 +178,6 @@ bool CanUseNotifications() {
     return IsRunningInAppBundle();
 }
 
-void OpenUrlUtf8(const char* url) {
-    if (!url || !*url) return;
-    @autoreleasepool {
-        NSString* s = [NSString stringWithUTF8String:url];
-        if (!s) return;
-        NSURL* u = [NSURL URLWithString:s];
-        if (u) [[NSWorkspace sharedWorkspace] openURL:u];
-    }
-}
-
 void CopyToClipboard(const std::wstring& text) {
     @autoreleasepool {
         NSPasteboard* pb = [NSPasteboard generalPasteboard];
@@ -206,7 +196,7 @@ void TraceLine(const std::wstring& text) {
     std::lock_guard<std::mutex> lock(g_traceMu);
     std::string logDir = HomeDirUtf8() + "/Library/Logs";
     EnsureDirRecursive(logDir);
-    std::string path = logDir + "/BatteryHub-trace.log";
+    std::string path = logDir + "/hubbat-trace.log";
     FILE* f = std::fopen(path.c_str(), "a");
     if (!f) return;
     struct timespec ts{};
@@ -251,6 +241,10 @@ std::vector<DeviceStatus> DemoDevices() {
         make(L"steam:demo", L"Steam Controller", DeviceKind::Gamepad, 50, 0x28DE, true),
         make(L"bt:demo-plain", L"Bluetooth Headphones", DeviceKind::Headset, 100, 0, true),
     };
+    DeviceStatus watchDemo = make(L"watch:demo", L"Apple Watch Series 10", DeviceKind::Watch, 76, 0x05AC, false);
+    watchDemo.via = L"iPhone (Companion Sync)";
+    devices.push_back(watchDemo);
+
     DeviceStatus offline = make(L"demo:offline-receiver", L"Offline wireless headset", DeviceKind::Headset, -1, 0, false);
     offline.via = L"2.4 GHz receiver";
     offline.connected = false;
@@ -330,6 +324,8 @@ struct TrayEntry {
     charge::Tracker charge;
     macos_prefs::ChargeRecord chargeRecord;
     bool chargeLoaded = false;
+    bool chargeDirty = false;
+    uint64_t chargeLastSavedTick = 0;
 };
 
 bool g_demo = false;
@@ -401,22 +397,30 @@ std::set<std::wstring> g_awakeBeforeSleep;
 std::thread g_workerThread;
 
 // Event sources
+struct MainRefreshSink final : IRefreshSink {
+    void RequestRefresh(std::uint32_t delayMs) override;
+};
+MainRefreshSink g_mainRefreshSink;
 std::vector<std::unique_ptr<IEventSource>> g_sources;
-controller_idle::Disconnector* g_idleDisconnector = nullptr;
+std::unique_ptr<controller_idle::Disconnector> g_idleDisconnector;
+bool g_idleDisconnectorRunning = false;
 IEventSource* g_hidListener = nullptr;
 
-// Updates state
-bool g_autoUpdate = true;
-bool g_updateChecking = false;
-updates::CheckSchedule g_updateSchedule;
-updates::ReleaseInfo g_knownUpdate;
-std::string g_updateError;
-
-// Lock & IPC
+// Lock, IPC, signals, & refresh coalescing
 int g_lockFd = -1;
 int g_ipcListenFd = -1;
-std::thread g_ipcThread;
-std::atomic<bool> g_ipcStop{ false };
+dispatch_queue_t g_ipcQueue = nil;
+dispatch_source_t g_ipcSource = nil;
+dispatch_source_t g_sigTermSource = nil;
+dispatch_source_t g_sigIntSource = nil;
+dispatch_source_t g_refreshTimer = nil;
+macos_eff::CoalescedDeadline g_refreshDeadline;
+macos_eff::ChangeMemo g_statusJsonMemo;
+macos_eff::ChangeMemo g_stripRenderMemo;
+std::vector<std::wstring> g_deviceItemKeys;
+std::vector<std::string> g_deviceItemSigs;
+std::string g_placeholderSig;
+bool g_lastChargingActive = false;
 
 // ---- Utility & Persistence ----------------------------------------------------------------------
 
@@ -536,6 +540,7 @@ void SaveBindings() {
 
 bool IsEntryHidden(const TrayEntry& e) {
     if (IsHidden(e.st.key)) return true;
+    if (e.st.kind == DeviceKind::Watch) return false;
     if (g_showDisconnectedDevices && !e.st.connected) return false;
     if (g_hideLastKnown && g_keepMouseLastKnown && e.st.kind == DeviceKind::Mouse && e.lastPct >= 0) return false;
     return g_hideLastKnown && (e.st.asleep || (e.st.percent < 0 && e.lastPct >= 0));
@@ -548,6 +553,7 @@ bool ShouldDim(const DeviceStatus& s) {
 }
 
 bool IsShown(const TrayEntry& e) {
+    if (e.st.kind == DeviceKind::Watch) return !IsHidden(e.st.key);
     return (e.st.connected || g_showDisconnectedDevices) && !IsEntryHidden(e);
 }
 
@@ -558,7 +564,8 @@ int KindOrder(DeviceKind k) {
         case DeviceKind::Keyboard: return 2;
         case DeviceKind::Gamepad:  return 3;
         case DeviceKind::Phone:    return 4;
-        default:                   return 5;
+        case DeviceKind::Watch:    return 5;
+        default:                   return 6;
     }
 }
 
@@ -609,7 +616,7 @@ bool IsStale(const TrayEntry& e) {
 std::wstring StatusText(const TrayEntry& e) {
     const auto& s = e.st;
     if (!s.connected) {
-        std::wstring off = T(L"off / not connected");
+        std::wstring off = !s.note.empty() ? std::wstring(T(s.note)) : std::wstring(T(L"off / not connected"));
         if (int last = DisplayBatteryPercent(e); last >= 0)
             off += L", " + TF(L"{percent}% (last known)", { { L"percent", std::to_wstring(last) } });
         if (e.lastReadingTick) off += L", " + FreshnessText(e);
@@ -643,8 +650,10 @@ std::wstring StatusText(const TrayEntry& e) {
 
 int ConnectionKind(const std::wstring& via) {
     if (via == L"Bluetooth") return 2;
-    if (via == L"USB cable" || via == L"USB base station") return 3;
-    if (via.find(L"receiver") != std::wstring::npos || via.find(L"dongle") != std::wstring::npos ||
+    if (via == L"USB cable" || via == L"USB base station" || via == L"iPhone (USB)") return 3;
+    if (via == L"Wi-Fi" || via == L"iPhone (Companion Sync)" ||
+        via.find(L"receiver") != std::wstring::npos ||
+        via.find(L"dongle") != std::wstring::npos ||
         via.rfind(L"2.4 GHz", 0) == 0 || via == L"Wireless adapter" || via == L"Base station")
         return 1;
     return 0;
@@ -753,6 +762,8 @@ void TrackCharge(TrayEntry& e, const DeviceStatus& s, uint64_t sampleMs) {
     if (!e.chargeLoaded) {
         r = macos_prefs::GetChargeRecord(s.key);
         e.chargeLoaded = true;
+        e.chargeDirty = false;
+        e.chargeLastSavedTick = GetTickCount64();
     }
     auto before = r;
     bool awake = s.connected && !s.asleep && s.percent >= 0;
@@ -763,8 +774,36 @@ void TrackCharge(TrayEntry& e, const DeviceStatus& s, uint64_t sampleMs) {
         r.awakeSec += sampleMs / 1000;
     }
     if (awake) r.lastPct = s.percent;
-    if (before.since != r.since || before.awakeSec != r.awakeSec || before.lastPct != r.lastPct) {
+
+    const bool majorChange = (before.since != r.since || before.lastPct != r.lastPct);
+    const bool awakeChange = (before.awakeSec != r.awakeSec);
+    if (!majorChange && !awakeChange) return;
+
+    const uint64_t now = GetTickCount64();
+    if (majorChange || (now - e.chargeLastSavedTick >= 300ULL * 1000)) {
         macos_prefs::SetChargeRecord(s.key, r);
+        e.chargeDirty = false;
+        e.chargeLastSavedTick = now;
+    } else {
+        e.chargeDirty = true;
+    }
+}
+
+void FlushPendingChargeRecords() {
+    if (g_demo) return;
+    bool any = false;
+    for (const auto& [k, e] : g_entries) {
+        if (e.chargeDirty) { any = true; break; }
+    }
+    if (!any) return;
+    macos_prefs::ScopedBatch batch;
+    const uint64_t now = GetTickCount64();
+    for (auto& [k, e] : g_entries) {
+        if (e.chargeDirty) {
+            macos_prefs::SetChargeRecord(k, e.chargeRecord);
+            e.chargeDirty = false;
+            e.chargeLastSavedTick = now;
+        }
     }
 }
 
@@ -870,6 +909,7 @@ void ClearMeasurements(const std::wstring& key) {
 }
 
 void ForgetDevice(const std::wstring& key) {
+    watch_sync::ForgetWatchDevice(key);
     ClearMeasurements(key);
     device_prefs::Forget(key);
     g_prefsDirty = true;
@@ -880,6 +920,7 @@ void ForgetDevice(const std::wstring& key) {
     if (g_alertOverrides.erase(key)) SaveAlertThresholds();
     g_alertLatches.erase(key);
     g_entries.erase(key);
+    ui_macos::RefreshWatchSetupWindowIfOpen();
 }
 
 std::vector<std::wstring> GoneDevices() {
@@ -942,11 +983,11 @@ StatusDevice ToStatus(const DeviceStatus& s, int lastPct) {
     d.key = s.key;
     d.name = s.name;
     d.via = s.via;
-    d.detail = s.detail;
+    d.detail = !s.detail.empty() ? s.detail : (!s.connected && !s.note.empty() ? std::wstring(T(s.note)) : std::wstring{});
     d.levelText = s.levelText;
     d.kind = s.kind;
     d.percent = s.percent;
-    d.lastPct = lastPct;
+    d.lastPct = (s.connected || s.showLastBatteryOffline) ? lastPct : -1;
     d.millivolts = s.millivolts;
     d.charging = s.charging;
     d.asleep = s.asleep;
@@ -954,10 +995,37 @@ StatusDevice ToStatus(const DeviceStatus& s, int lastPct) {
     return d;
 }
 
+std::string StatusSnapshotSignature(const std::vector<StatusDevice>& devices) {
+    std::string sig;
+    sig.reserve(devices.size() * 96);
+    for (const auto& d : devices) {
+        sig += WideToUtf8(d.key);
+        sig += '|';
+        sig += WideToUtf8(d.name);
+        sig += '|';
+        sig += WideToUtf8(d.via);
+        sig += '|';
+        sig += std::to_string(d.percent);
+        sig += '|';
+        sig += std::to_string(d.lastPct);
+        sig += '|';
+        sig += (d.charging ? '1' : '0');
+        sig += (d.asleep ? '1' : '0');
+        sig += (d.connected ? '1' : '0');
+        sig += '|';
+        sig += WideToUtf8(d.levelText);
+        sig += '|';
+        sig += WideToUtf8(d.detail);
+        sig += '\n';
+    }
+    return sig;
+}
+
 void UpdateStatusSnapshot() {
     if (g_demo) return;
     std::vector<StatusDevice> devices;
     for (auto* e : OrderedEntries(true)) devices.push_back(ToStatus(e->st, e->lastPct));
+    if (!g_statusJsonMemo.Update(StatusSnapshotSignature(devices))) return;
     WriteStatusSnapshot(devices, "snapshot", kLowBattery);
 }
 
@@ -969,31 +1037,74 @@ bool NoIdleDisconnect(const std::wstring& key) {
 void UpdateIdleTargets() {
     if (!g_idleDisconnector) return;
     std::vector<controller_idle::Target> targets;
-    if (g_idleMinutes) {
+    if (g_idleMinutes > 0) {
         for (const auto& [k, e] : g_entries) {
             if (e.st.connected && e.st.kind == DeviceKind::Gamepad && !e.st.btContainer.empty()) {
                 targets.push_back({ k, DisplayName(e), e.st.btContainer, NoIdleDisconnect(k) });
             }
         }
     }
-    g_idleDisconnector->Configure(g_idleMinutes, std::move(targets));
+    if (g_idleMinutes > 0 && !targets.empty()) {
+        g_idleDisconnector->Configure(g_idleMinutes, std::move(targets));
+        if (!g_idleDisconnectorRunning) {
+            g_idleDisconnectorRunning = g_idleDisconnector->Start(g_mainRefreshSink);
+        }
+    } else {
+        g_idleDisconnector->Configure(0, {});
+        if (g_idleDisconnectorRunning) {
+            g_idleDisconnector->Stop();
+            g_idleDisconnectorRunning = false;
+        }
+    }
 }
 
 // ---- Worker Thread & Polling --------------------------------------------------------------------
 
 void RequestRefresh(uint32_t delayMs = 0) {
-    if (delayMs > 0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayMs * NSEC_PER_MSEC),
-                       dispatch_get_main_queue(), ^{
-            std::lock_guard<std::mutex> lock(g_workerMu);
-            g_workerRefresh = true;
-            g_workerCv.notify_one();
+    if (delayMs == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (g_refreshTimer) {
+                dispatch_source_cancel(g_refreshTimer);
+                g_refreshTimer = nil;
+            }
+            g_refreshDeadline.Reset();
         });
+        std::lock_guard<std::mutex> lock(g_workerMu);
+        g_workerRefresh = true;
+        g_workerCv.notify_one();
         return;
     }
-    std::lock_guard<std::mutex> lock(g_workerMu);
-    g_workerRefresh = true;
-    g_workerCv.notify_one();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        uint64_t effectiveMs = delayMs;
+        if (!g_refreshDeadline.Schedule(GetTickCount64(), delayMs, effectiveMs)) return;
+        if (g_refreshTimer) {
+            dispatch_source_cancel(g_refreshTimer);
+            g_refreshTimer = nil;
+        }
+        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        if (!t) return;
+        dispatch_source_set_timer(t,
+                                  dispatch_time(DISPATCH_TIME_NOW, (int64_t)effectiveMs * NSEC_PER_MSEC),
+                                  DISPATCH_TIME_FOREVER,
+                                  50ULL * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(t, ^{
+            if (g_refreshTimer == t) {
+                dispatch_source_cancel(t);
+                g_refreshTimer = nil;
+            }
+            if (g_refreshDeadline.Fire()) {
+                std::lock_guard<std::mutex> lock(g_workerMu);
+                g_workerRefresh = true;
+                g_workerCv.notify_one();
+            }
+        });
+        g_refreshTimer = t;
+        dispatch_resume(t);
+    });
+}
+
+void MainRefreshSink::RequestRefresh(std::uint32_t delayMs) {
+    ::RequestRefresh(delayMs);
 }
 
 void RequestMonitor(refresh_policy::Mode mode, std::set<std::wstring> keys) {
@@ -1114,7 +1225,7 @@ void UpdateEventSources() {
 @implementation StatusItemTag
 @end
 
-@interface BatteryHubAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@interface HubbatAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem* stripItem;
 @property (nonatomic, strong) NSStatusItem* placeholderItem;
 @property (nonatomic, strong) NSMutableArray<NSStatusItem*>* deviceItems;
@@ -1123,7 +1234,6 @@ void UpdateEventSources() {
 @property (nonatomic, strong) NSStatusItem* nowPlayingItem;
 @property (nonatomic, strong) NSMutableArray<MenuActionTarget*>* menuTargets;
 @property (nonatomic, strong) NSTimer* animTimer;
-@property (nonatomic, strong) NSTimer* updateTimer;
 @property (nonatomic, strong) id btConnectNotif;
 @property (nonatomic, strong) id scrollMonitor;
 @property (nonatomic, assign) int animPhase;
@@ -1131,11 +1241,16 @@ void UpdateEventSources() {
 @property (nonatomic, assign) int mixerWheelPct;
 @property (nonatomic, assign) uint64_t mixerWheelTick;
 @property (nonatomic, assign) IOHIDManagerRef hotplugHidManager;
+@property (nonatomic, assign) BOOL hotplugArmed;
+@property (nonatomic, strong) dispatch_source_t hotplugDebounceTimer;
+@property (nonatomic, strong) id themeObserver;
 - (void)onPollResults:(std::vector<DeviceStatus>)results;
 - (void)refreshAllUI;
+- (void)updateAnimationTimer;
+- (void)handleHotplugEvent;
 @end
 
-static BatteryHubAppDelegate* g_delegate = nil;
+static HubbatAppDelegate* g_delegate = nil;
 
 namespace {
 
@@ -1168,9 +1283,20 @@ void OnResultsMain(std::vector<DeviceStatus>& results) {
             const int64_t now = (int64_t)std::time(nullptr);
             e.lastPct = battery_history::GetStore().Summarize(s.key, now - battery_history::kRetentionSeconds, now).last;
         }
+        if (e.lastPct < 0 && s.showLastBatteryOffline && s.percent < 0 && s.kind == DeviceKind::Watch) {
+            auto snap = watch_sync::Snapshot();
+            for (const auto& w : snap.watches) {
+                if ((L"watch:" + Utf8ToWide(watch_battery::SanitizeWatchId(w.watchId))) == s.key &&
+                    w.lastKnownPercent >= 0) {
+                    e.lastPct = w.lastKnownPercent;
+                    break;
+                }
+            }
+        }
         const int previousPercent = (e.st.connected && !e.st.asleep) ? e.st.percent : -1;
         e.st = s;
         if (s.percent >= 0) e.lastPct = s.percent;
+        else if (!s.connected && !s.showLastBatteryOffline) e.lastPct = -1;
         if (reading_freshness::Confirmed(s.percent, s.connected, s.asleep)) e.lastReadingTick = GetTickCount64();
         e.lastSeen = GetTickCount64();
         e.missStreak = 0;
@@ -1253,7 +1379,11 @@ void OnResultsMain(std::vector<DeviceStatus>& results) {
     SavePrefsIfDirty();
     UpdateIdleTargets();
     ui_macos::RefreshHistoryWindowIfOpen();
-    if (g_delegate) [g_delegate refreshAllUI];
+    ui_macos::RefreshWatchSetupWindowIfOpen();
+    if (g_delegate) {
+        [g_delegate refreshAllUI];
+        [g_delegate updateAnimationTimer];
+    }
     UpdateStatusSnapshot();
 }
 
@@ -1263,7 +1393,7 @@ void WorkerLoop() {
     for (;;) {
         if (IsSessionIdle()) {
             std::unique_lock<std::mutex> lock(g_workerMu);
-            g_workerCv.wait_for(lock, std::chrono::seconds(1), [] { return g_workerStop || g_workerRefresh; });
+            g_workerCv.wait_for(lock, std::chrono::seconds(5), [] { return g_workerStop || g_workerRefresh; });
             if (g_workerStop) return;
             if (!g_workerRefresh) continue;
         }
@@ -1289,9 +1419,16 @@ void WorkerLoop() {
             if (g_delegate) [g_delegate onPollResults:*sharedV];
         });
 
+        if (g_demo) {
+            std::unique_lock<std::mutex> lock(g_workerMu);
+            g_workerCv.wait(lock, [] { return g_workerStop || g_workerRefresh; });
+            if (g_workerStop) return;
+            continue;
+        }
+
         uint32_t remaining = delay;
         for (;;) {
-            uint32_t slice = (g_idleAwarePolling.load() && !g_demo && remaining > 1000) ? 1000 : remaining;
+            uint32_t slice = (g_idleAwarePolling.load() && remaining > 5000) ? 5000 : remaining;
             std::unique_lock<std::mutex> lock(g_workerMu);
             bool woken = g_workerCv.wait_for(lock, std::chrono::milliseconds(slice), [] {
                 return g_workerStop || g_workerRefresh;
@@ -1301,7 +1438,7 @@ void WorkerLoop() {
                 monitor.OnWaitFinished(false);
                 break;
             }
-            if (g_idleAwarePolling.load() && !g_demo) {
+            if (g_idleAwarePolling.load()) {
                 remaining -= slice;
                 if (remaining == 0) {
                     monitor.OnWaitFinished(true);
@@ -1366,7 +1503,7 @@ std::vector<ui_macos::StripItem> BuildStripItems(std::wstring* outSummary) {
         it.name = DisplayName(*e);
 
         std::vector<std::wstring> parts;
-        if (offline) parts.push_back(T(L"off / not connected"));
+        if (offline) parts.push_back(!e->st.note.empty() ? std::wstring(T(e->st.note)) : std::wstring(T(L"off / not connected")));
         else {
             if (!e->st.detail.empty() && e->st.percent >= 0) parts.push_back(e->st.detail);
             if (it.full) parts.push_back(T(L"fully charged"));
@@ -1421,7 +1558,7 @@ std::vector<ui_macos::StripItem> BuildStripItems(std::wstring* outSummary) {
         items.push_back(it);
     }
 
-    if (summary.empty()) summary = std::wstring(L"BatteryHub: ") + T(L"No devices with battery info found");
+    if (summary.empty()) summary = std::wstring(L"hubbat: ") + T(L"No devices with battery info found");
     if (outSummary) *outSummary = summary;
     return items;
 }
@@ -1517,7 +1654,7 @@ void ApplyHotkeys(bool announce) {
             keys += hotkeys_macos::MacComboText(g_bindings[i].combo);
         }
         ShowAppNotice(T(L"Hotkey not available"),
-                      TF(L"{keys} is already used by another app, so BatteryHub can't use it.", { { L"keys", keys } }));
+                      TF(L"{keys} is already used by another app, so hubbat can't use it.", { { L"keys", keys } }));
     }
 }
 
@@ -1544,145 +1681,32 @@ void OpenHistoryFor(const std::wstring& key) {
     });
 }
 
-// ---- Update Checking (NSURLSession + update_core.h) ---------------------------------------------
-
-uint64_t UnixNow() { return (uint64_t)std::time(nullptr); }
-
-void LoadUpdatesState() {
-    g_autoUpdate = macos_prefs::GetBool("AutoCheckUpdates", true);
-    g_updateSchedule.lastAttempt = (uint64_t)macos_prefs::GetInt64("UpdatesLastAttempt", 0);
-    g_updateSchedule.nextAutomatic = (uint64_t)macos_prefs::GetInt64("UpdatesNextAutomatic", 0);
-    g_updateSchedule.retryAfter = (uint64_t)macos_prefs::GetInt64("UpdatesRetryAfter", 0);
-
-    std::wstring cachedTag = macos_prefs::GetString("UpdatesAvailableVersion");
-    if (!cachedTag.empty()) {
-        std::string tagUtf8 = WideToUtf8(cachedTag);
-        updates::Version cur{}, avail{};
-        updates::ParseVersion(appversion::text, cur);
-        if (updates::ParseVersion(tagUtf8, avail) && updates::Newer(avail, cur)) {
-            g_knownUpdate.version = avail;
-            g_knownUpdate.tag = tagUtf8;
-            g_knownUpdate.page = std::string("https://github.com/") + updates::Repository + "/releases/tag/" + tagUtf8;
-        }
-    }
+watch_battery::WatchConfig LoadWatchConfigFromPrefs() {
+    watch_battery::WatchConfig cfg;
+    cfg.enabled = macos_prefs::GetBool("WatchSyncEnabled", false);
+    int rawPort = macos_prefs::GetInt("WatchSyncPort", 49321);
+    cfg.port = (rawPort >= 1024 && rawPort <= 65535) ? static_cast<uint16_t>(rawPort) : 49321;
+    cfg.allowLan = macos_prefs::GetBool("WatchSyncAllowLan", true);
+    cfg.token = WideToUtf8(macos_prefs::GetString("WatchSyncToken"));
+    return cfg;
 }
 
-void SaveUpdatesSchedule() {
-    macos_prefs::SetInt64("UpdatesLastAttempt", (int64_t)g_updateSchedule.lastAttempt);
-    macos_prefs::SetInt64("UpdatesNextAutomatic", (int64_t)g_updateSchedule.nextAutomatic);
-    macos_prefs::SetInt64("UpdatesRetryAfter", (int64_t)g_updateSchedule.retryAfter);
-}
-
-void ShowUpdatePrompt(const updates::ReleaseInfo& rel) {
-    @autoreleasepool {
-        [NSApp activateIgnoringOtherApps:YES];
-        NSAlert* alert = [[NSAlert alloc] init];
-        alert.messageText = ToNS(T(L"BatteryHub update"));
-        alert.informativeText = ToNS(TF(L"BatteryHub {version} is available (you have {current}).",
-                                        { { L"version", Utf8ToWide(rel.tag) }, { L"current", appversion::wide } }));
-        [alert addButtonWithTitle:ToNS(T(L"Open download page"))];
-        [alert addButtonWithTitle:ToNS(T(L"Later"))];
-        if ([alert runModal] == NSAlertFirstButtonReturn) {
-            std::string page = rel.page.empty() ? kReleasesUrl : rel.page;
-            OpenUrlUtf8(page.c_str());
+void OpenWatchSetup() {
+    if (!g_demo) {
+        (void)watch_sync::EnsureToken();
+    }
+    ui_macos::ShowWatchSetupWindow(g_demo, [] {
+        if (!g_demo) {
+            auto cfg = watch_sync::CurrentConfig();
+            macos_prefs::ScopedBatch batch;
+            macos_prefs::SetBool("WatchSyncEnabled", cfg.enabled);
+            macos_prefs::SetInt("WatchSyncPort", (int)cfg.port);
+            macos_prefs::SetBool("WatchSyncAllowLan", cfg.allowLan);
+            macos_prefs::SetString("WatchSyncToken", Utf8ToWide(cfg.token));
         }
-    }
-}
-
-void StartUpdateCheck(bool manual) {
-    if (g_updateChecking) return;
-    if (!appversion::official) {
-        if (manual) {
-            @autoreleasepool {
-                [NSApp activateIgnoringOtherApps:YES];
-                NSAlert* a = [[NSAlert alloc] init];
-                a.messageText = ToNS(T(L"BatteryHub update"));
-                a.informativeText = ToNS(T(L"This is a development build. Automatic release updates are disabled to preserve local changes."));
-                [a runModal];
-            }
-        }
-        return;
-    }
-    if (manual && !g_knownUpdate.tag.empty()) {
-        ShowUpdatePrompt(g_knownUpdate);
-        return;
-    }
-    if (manual && !g_updateSchedule.ManualAllowed(UnixNow())) {
-        @autoreleasepool {
-            [NSApp activateIgnoringOtherApps:YES];
-            NSAlert* a = [[NSAlert alloc] init];
-            a.messageText = ToNS(T(L"BatteryHub update"));
-            a.informativeText = ToNS(T(L"Please wait before checking again. GitHub may temporarily limit update checks."));
-            [a runModal];
-        }
-        return;
-    }
-
-    g_updateChecking = true;
-    std::string url = std::string("https://api.github.com/repos/") + updates::Repository + "/releases/latest";
-    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]]
-                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:15.0];
-    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    [req setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
-    [req setValue:[NSString stringWithFormat:@"BatteryHub/%s", appversion::text] forHTTPHeaderField:@"User-Agent"];
-
-    NSURLSessionDataTask* task = [[NSURLSession sharedSession] dataTaskWithRequest:req
-        completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
-            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse*)response).statusCode : 0;
-            uint64_t retry = 0;
-            bool ok = false;
-            updates::ReleaseInfo rel;
-            std::string errMsg;
-
-            if (!error && status == 200 && data && data.length <= 1024 * 1024) {
-                std::string body((const char*)data.bytes, data.length);
-                updates::Version current{};
-                updates::ParseVersion(appversion::text, current);
-                if (updates::ParseRelease(body, current, rel) != updates::ReleaseResult::Invalid) {
-                    ok = true;
-                } else {
-                    errMsg = "GitHub returned invalid update information. Please try again later.";
-                }
-            } else if (!error && status == 404) {
-                ok = true;
-            } else if (!error && (status == 403 || status == 429)) {
-                retry = UnixNow() + 3600;
-                errMsg = "GitHub temporarily limited update checks. Please try again later.";
-            } else {
-                errMsg = "Could not check for updates. Check your Internet connection and try again.";
-            }
-
-            dispatch_async(dispatch_get_main_queue(), ^{
-                g_updateChecking = false;
-                g_updateSchedule.Finished(UnixNow(), ok, retry);
-                SaveUpdatesSchedule();
-                g_updateError = errMsg;
-                if (ok) {
-                    g_knownUpdate = rel;
-                    if (rel.tag.empty()) macos_prefs::RemoveKey("UpdatesAvailableVersion");
-                    else macos_prefs::SetString("UpdatesAvailableVersion", Utf8ToWide(rel.tag));
-                }
-                if (manual) {
-                    if (!ok) {
-                        [NSApp activateIgnoringOtherApps:YES];
-                        NSAlert* a = [[NSAlert alloc] init];
-                        a.messageText = ToNS(T(L"BatteryHub update"));
-                        a.informativeText = ToNS(T(Utf8ToWide(g_updateError)));
-                        [a runModal];
-                    } else if (!g_knownUpdate.tag.empty()) {
-                        ShowUpdatePrompt(g_knownUpdate);
-                    } else {
-                        [NSApp activateIgnoringOtherApps:YES];
-                        NSAlert* a = [[NSAlert alloc] init];
-                        a.messageText = ToNS(T(L"BatteryHub update"));
-                        a.informativeText = ToNS(T(L"BatteryHub is up to date."));
-                        [a runModal];
-                    }
-                }
-            });
-        }];
-    [task resume];
+        RequestRefresh(0);
+        if (g_delegate) [g_delegate refreshAllUI];
+    });
 }
 
 // ---- Menu Helpers -------------------------------------------------------------------------------
@@ -1691,7 +1715,7 @@ bool ConfirmAlert(const std::wstring& message) {
     @autoreleasepool {
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert* a = [[NSAlert alloc] init];
-        a.messageText = @"BatteryHub";
+        a.messageText = @"hubbat";
         a.informativeText = ToNS(message);
         [a addButtonWithTitle:ToNS(T(L"Yes"))];
         [a addButtonWithTitle:ToNS(T(L"No"))];
@@ -1727,7 +1751,7 @@ void ChooseDeviceIcon(const std::wstring& key) {
         std::wstring file = FromNS(url.path);
         if (!icon_image::Readable(file)) {
             NSAlert* err = [[NSAlert alloc] init];
-            err.messageText = @"BatteryHub";
+            err.messageText = @"hubbat";
             err.informativeText = ToNS(T(L"This picture cannot be read. Choose an ICO, PNG, BMP, GIF or JPEG file."));
             [err runModal];
             return;
@@ -1805,7 +1829,7 @@ void MoveEntry(const std::wstring& key, int dir) {
 
 }  // namespace
 
-@implementation BatteryHubAppDelegate
+@implementation HubbatAppDelegate
 
 - (NSMenuItem*)addItemTo:(NSMenu*)menu
                    title:(NSString*)title
@@ -1826,12 +1850,47 @@ void MoveEntry(const std::wstring& key, int dir) {
     return item;
 }
 
+static std::wstring CompactMenuStatus(const TrayEntry& e) {
+    const auto& s = e.st;
+    if (!s.connected) {
+        std::wstring st = !s.note.empty() ? std::wstring(T(s.note)) : std::wstring(T(L"not connected"));
+        if (s.showLastBatteryOffline) {
+            int last = DisplayBatteryPercent(e);
+            if (last >= 0) st += L" · " + std::to_wstring(last) + L"%";
+        }
+        return st;
+    }
+    if (s.batteries.size() >= 2) {
+        std::wstring out;
+        for (const auto& b : s.batteries) {
+            if (b.percent < 0) continue;
+            if (!out.empty()) out += L" · ";
+            if (!b.name.empty()) {
+                out.push_back(b.name[0]);
+                out.push_back(L' ');
+            }
+            out += std::to_wstring(b.percent) + L"%";
+            if (b.charging && !b.full) out += L" \u26A1";
+        }
+        if (!out.empty()) return out;
+    }
+    int pct = (s.percent >= 0) ? s.percent : e.lastPct;
+    std::wstring val = !s.levelText.empty() ? s.levelText
+                     : (pct >= 0) ? (std::to_wstring(pct) + L"%")
+                                  : std::wstring{};
+    if (val.empty()) return T(L"off");
+    if (s.asleep) return val + L" (" + T(L"asleep") + L")";
+    if (s.full) return val + L" (" + T(L"full") + L")";
+    if (s.charging) return val + L" \u26A1";
+    return val;
+}
+
 - (NSMenu*)buildMainMenu {
     if (!_menuTargets) _menuTargets = [NSMutableArray array];
     [_menuTargets removeAllObjects];
 
-    __weak BatteryHubAppDelegate* weakSelf = self;
-    NSMenu* root = [[NSMenu alloc] initWithTitle:@"BatteryHub"];
+    __weak HubbatAppDelegate* weakSelf = self;
+    NSMenu* root = [[NSMenu alloc] initWithTitle:@"hubbat"];
     root.autoenablesItems = NO;
 
     bool isDarkMenu = ui_macos::IsDarkMenuBar();
@@ -1840,8 +1899,6 @@ void MoveEntry(const std::wstring& key, int dir) {
 
     if (all.empty()) {
         [self addItemTo:root title:ToNS(T(L"No devices with battery info found")) checked:NO enabled:NO block:nil];
-    } else {
-        [self addItemTo:root title:ToNS(T(L"Point at a device to show, hide or move it")) checked:NO enabled:NO block:nil];
     }
 
     for (TrayEntry* e : all) {
@@ -1850,7 +1907,9 @@ void MoveEntry(const std::wstring& key, int dir) {
         bool canLeft = (pos != shown.end() && pos != shown.begin());
         bool canRight = (pos != shown.end() && pos + 1 != shown.end());
 
-        std::wstring line = DisplayName(*e) + L"  ·  " + StatusText(*e);
+        std::wstring compact = CompactMenuStatus(*e);
+        std::wstring fullStatus = StatusText(*e);
+        std::wstring line = DisplayName(*e) + L"  ·  " + compact;
         NSMenuItem* devItem = [self addItemTo:root title:ToNS(line) checked:!IsHidden(k) enabled:YES block:nil];
         devItem.image = ui_macos::RenderMenuDeviceIcon(e->st.kind, e->st.via == L"Bluetooth", isDarkMenu);
 
@@ -1858,9 +1917,17 @@ void MoveEntry(const std::wstring& key, int dir) {
         sub.autoenablesItems = NO;
         devItem.submenu = sub;
 
+        bool hasInfoHeader = false;
+        if (!fullStatus.empty() && fullStatus != compact) {
+            [self addItemTo:sub title:ToNS(fullStatus) checked:NO enabled:NO block:nil];
+            hasInfoHeader = true;
+        }
         if (!e->st.via.empty()) {
             std::wstring conn = TF(L"Connection: {connection}", { { L"connection", T(e->st.via) } });
             [self addItemTo:sub title:ToNS(conn) checked:NO enabled:NO block:nil];
+            hasInfoHeader = true;
+        }
+        if (hasInfoHeader) {
             [sub addItem:[NSMenuItem separatorItem]];
         }
 
@@ -1938,6 +2005,11 @@ void MoveEntry(const std::wstring& key, int dir) {
         [self addItemTo:sub title:ToNS(T(L"View in dashboard...")) checked:NO enabled:YES block:^(id) {
             OpenDashboardFor(k);
         }];
+        if (e->st.kind == DeviceKind::Watch) {
+            [self addItemTo:sub title:ToNS(T(L"Apple Watch setup & status...")) checked:NO enabled:YES block:^(id) {
+                OpenWatchSetup();
+            }];
+        }
 
         if (device_prefs::IsG435AcbDevice(k)) {
             [self addItemTo:sub
@@ -2115,158 +2187,54 @@ void MoveEntry(const std::wstring& key, int dir) {
         }];
     }
 
-    if (!g_unsupported.empty()) {
-        std::wstring title = TF(L"No battery info ({count})", { { L"count", std::to_wstring(g_unsupported.size()) } });
-        NSMenuItem* unItem = [self addItemTo:root title:ToNS(title) checked:NO enabled:YES block:nil];
-        NSMenu* un = [[NSMenu alloc] init];
-        un.autoenablesItems = NO;
-        unItem.submenu = un;
-        for (const auto& u : g_unsupported) {
-            DeviceStatus copy = u;
-            [self addItemTo:un title:ToNS(u.name) checked:NO enabled:YES block:^(id) {
-                CopyToClipboard(UnsupportedReport(copy));
-                OpenUrlUtf8(kDeviceRequestUrl);
-            }];
-        }
-        [un addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:un title:ToNS(T(L"Click a device to copy its info and open the request form")) checked:NO enabled:NO block:nil];
-        [self addItemTo:un title:ToNS(T(L"Request support for a device...")) checked:NO enabled:YES block:^(id) {
-            ui_macos::ShowRequestSupportWindow();
-        }];
-    }
-
     std::vector<std::wstring> gone = GoneDevices();
     if (gone.size() > 99) gone.resize(99);
-    if (!gone.empty()) {
-        NSMenuItem* fgItem = [self addItemTo:root title:ToNS(T(L"Forget a device")) checked:NO enabled:YES block:nil];
-        NSMenu* fg = [[NSMenu alloc] init];
-        fg.autoenablesItems = NO;
-        fgItem.submenu = fg;
-        for (const auto& gk : gone) {
-            [self addItemTo:fg title:ToNS(KnownName(gk) + L"...") checked:NO enabled:YES block:^(id) {
-                std::wstring q = TF(L"Forget {name}? Its battery history, statistics, name and settings are deleted. If it connects again, it shows up as a new device.",
-                                    { { L"name", EntryName(gk) } });
-                if (!ConfirmAlert(q)) return;
-                for (const auto& src : JoinedTo(gk)) ForgetDevice(src);
-                ForgetDevice(gk);
-                SavePrefsIfDirty();
-                [weakSelf refreshAllUI];
-            }];
-        }
-    }
-
-    if (!all.empty() || !gone.empty()) [root addItem:[NSMenuItem separatorItem]];
-
-    [self addItemTo:root title:ToNS(T(L"Record battery history")) checked:g_recordHistory enabled:YES block:^(id) {
-        g_recordHistory = !g_recordHistory;
-        macos_prefs::SetBool("RecordBatteryHistory", g_recordHistory);
-        [weakSelf refreshAllUI];
-    }];
-
-    // Warn when...
-    {
-        NSMenuItem* warnItem = [self addItemTo:root title:ToNS(T(L"Warn when...")) checked:NO enabled:YES block:nil];
-        NSMenu* warn = [[NSMenu alloc] init];
-        warn.autoenablesItems = NO;
-        warnItem.submenu = warn;
-
-        NSMenuItem* limItem = [self addItemTo:warn title:ToNS(T(L"Notify when charged to (saves the battery)")) checked:NO enabled:YES block:nil];
-        NSMenu* lim = [[NSMenu alloc] init];
-        lim.autoenablesItems = NO;
-        limItem.submenu = lim;
-        [self addItemTo:lim title:ToNS(T(L"Off")) checked:(g_chargeLimit == 0) enabled:YES block:^(id) {
-            g_chargeLimit = 0;
-            macos_prefs::SetInt("ChargeLimitAlert", 0);
-            for (auto& [k, e] : g_entries) e.limitWarned = false;
-        }];
-        [lim addItem:[NSMenuItem separatorItem]];
-        for (int i = 0; i < alerts::kChargeLimitCount; ++i) {
-            int l = alerts::kChargeLimits[i];
-            [self addItemTo:lim
-                      title:[NSString stringWithFormat:@"%d%%", l]
-                    checked:(g_chargeLimit == l)
-                    enabled:YES
-                      block:^(id) {
-                g_chargeLimit = l;
-                macos_prefs::SetInt("ChargeLimitAlert", l);
-                for (auto& [k, e] : g_entries) e.limitWarned = false;
-            }];
-        }
-
-        [self addItemTo:warn title:ToNS(T(L"Notify when fully charged")) checked:g_chargedAlert enabled:YES block:^(id) {
-            g_chargedAlert = !g_chargedAlert;
-            macos_prefs::SetBool("ChargedAlert", g_chargedAlert);
-        }];
-        [warn addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:warn title:ToNS(T(L"Warn again at 10% and 5%")) checked:g_tieredAlerts enabled:YES block:^(id) {
-            g_tieredAlerts = !g_tieredAlerts;
-            macos_prefs::SetBool("TieredAlerts", g_tieredAlerts);
-        }];
-        [self addItemTo:warn
-                  title:ToNS(T(L"Warn when a battery won't last the day"))
-                checked:g_shortRuntimeAlert
-                enabled:g_recordHistory
-                  block:^(id) {
-            g_shortRuntimeAlert = !g_shortRuntimeAlert;
-            macos_prefs::SetBool("ShortRuntimeAlert", g_shortRuntimeAlert);
-        }];
-    }
-
-    // Battery tracking
-    {
-        NSMenuItem* trkItem = [self addItemTo:root title:ToNS(T(L"Battery tracking")) checked:NO enabled:YES block:nil];
-        NSMenu* trk = [[NSMenu alloc] init];
-        trk.autoenablesItems = NO;
-        trkItem.submenu = trk;
-        [self addItemTo:trk title:ToNS(T(L"Time since charge")) checked:g_trackSince enabled:YES block:^(id) {
-            g_trackSince = !g_trackSince;
-            macos_prefs::SetBool("TrackSinceCharge", g_trackSince);
-            [weakSelf refreshAllUI];
-        }];
-        [self addItemTo:trk title:ToNS(T(L"Awake time (rough)")) checked:g_trackAwake enabled:YES block:^(id) {
-            g_trackAwake = !g_trackAwake;
-            macos_prefs::SetBool("TrackAwakeTime", g_trackAwake);
-            [weakSelf refreshAllUI];
-        }];
-    }
-
-    // Disconnect idle Bluetooth controllers
-    {
-        NSMenuItem* idleItem = [self addItemTo:root
-                                         title:ToNS(T(L"Disconnect idle Bluetooth controllers"))
-                                       checked:(g_idleMinutes != 0)
-                                       enabled:YES
-                                         block:nil];
-        NSMenu* idleMenu = [[NSMenu alloc] init];
-        idleMenu.autoenablesItems = NO;
-        idleItem.submenu = idleMenu;
-        [self addItemTo:idleMenu title:ToNS(T(L"Off")) checked:(g_idleMinutes == 0) enabled:YES block:^(id) {
-            g_idleMinutes = 0;
-            macos_prefs::SetInt("IdleControllerDisconnectMinutes", 0);
-            UpdateIdleTargets();
-        }];
-        [idleMenu addItem:[NSMenuItem separatorItem]];
-        for (int mins : controller_idle::kIntervals) {
-            std::wstring lbl = TF(L"After {minutes} minutes without input", { { L"minutes", std::to_wstring(mins) } });
-            [self addItemTo:idleMenu title:ToNS(lbl) checked:(g_idleMinutes == mins) enabled:YES block:^(id) {
-                g_idleMinutes = mins;
-                macos_prefs::SetInt("IdleControllerDisconnectMinutes", mins);
-                UpdateIdleTargets();
-            }];
-        }
-        [idleMenu addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:idleMenu
-                  title:ToNS(T(L"They stay paired: press the home button to reconnect"))
-                checked:NO
-                enabled:NO
-                  block:nil];
-    }
 
     [root addItem:[NSMenuItem separatorItem]];
-
-    // Display settings
+    [self addItemTo:root title:ToNS(T(L"Refresh now")) checked:NO enabled:YES block:^(id) {
+        RequestRefresh();
+    }];
+    [self addItemTo:root title:ToNS(T(L"Device dashboard...")) checked:NO enabled:YES block:^(id) {
+        OpenDashboardFor(L"");
+    }];
     {
-        NSMenuItem* dispItem = [self addItemTo:root title:ToNS(T(L"Display settings")) checked:NO enabled:YES block:nil];
+        std::wstring watchMenuTitle = T(L"Apple Watch  ·  Set up...");
+        int watchPct = -1;
+        bool watchConnected = false;
+        bool watchPresent = false;
+        for (TrayEntry* e : all) {
+            if (e->st.kind == DeviceKind::Watch) {
+                watchPresent = true;
+                if (e->st.connected && e->st.percent >= 0) {
+                    watchConnected = true;
+                    watchPct = e->st.percent;
+                }
+                break;
+            }
+        }
+        if (watchConnected && watchPct >= 0) {
+            watchMenuTitle = TF(L"Apple Watch  ·  {percent}%", { { L"percent", std::to_wstring(watchPct) } });
+        } else if (watchPresent || watch_sync::CurrentConfig().enabled) {
+            watchMenuTitle = T(L"Apple Watch...");
+        } else {
+            auto snap = watch_sync::Snapshot();
+            for (const auto& w : snap.watches) {
+                if (w.mobileDeviceWatchDetected) {
+                    watchMenuTitle = T(L"Apple Watch...");
+                    break;
+                }
+            }
+        }
+        NSMenuItem* watchMenuItem = [self addItemTo:root title:ToNS(watchMenuTitle) checked:NO enabled:YES block:^(id) {
+            OpenWatchSetup();
+        }];
+        watchMenuItem.image = ui_macos::RenderMenuDeviceIcon(DeviceKind::Watch, false, isDarkMenu);
+    }
+    [root addItem:[NSMenuItem separatorItem]];
+
+    // Display submenu
+    {
+        NSMenuItem* dispItem = [self addItemTo:root title:ToNS(T(L"Display")) checked:NO enabled:YES block:nil];
         NSMenu* disp = [[NSMenu alloc] init];
         disp.autoenablesItems = NO;
         dispItem.submenu = disp;
@@ -2284,7 +2252,7 @@ void MoveEntry(const std::wstring& key, int dir) {
                       block:^(id) {
                 g_wantWidget = true;
                 g_stripStyle = st;
-                macos_prefs::SetBool("TaskbarWidget", true);
+                macos_prefs::SetBool("MenuBarStrip", true);
                 macos_prefs::SetInt("WidgetStyle", (int)st);
                 [weakSelf refreshAllUI];
             }];
@@ -2300,8 +2268,8 @@ void MoveEntry(const std::wstring& key, int dir) {
                   block:^(id) {
             g_wantWidget = false;
             g_trayDeviceIcons = true;
-            macos_prefs::SetBool("TaskbarWidget", false);
-            macos_prefs::SetBool("TrayDeviceIcons", true);
+            macos_prefs::SetBool("MenuBarStrip", false);
+            macos_prefs::SetBool("MenuBarDeviceIcons", true);
             [weakSelf refreshAllUI];
         }];
         [self addItemTo:styleMenu
@@ -2311,8 +2279,8 @@ void MoveEntry(const std::wstring& key, int dir) {
                   block:^(id) {
             g_wantWidget = false;
             g_trayDeviceIcons = false;
-            macos_prefs::SetBool("TaskbarWidget", false);
-            macos_prefs::SetBool("TrayDeviceIcons", false);
+            macos_prefs::SetBool("MenuBarStrip", false);
+            macos_prefs::SetBool("MenuBarDeviceIcons", false);
             [weakSelf refreshAllUI];
         }];
 
@@ -2409,292 +2377,435 @@ void MoveEntry(const std::wstring& key, int dir) {
         }];
     }
 
-    [root addItem:[NSMenuItem separatorItem]];
-
-    // Language
+    // Battery & alerts submenu
     {
-        i18n::Init();
-        auto languages = i18n::Available();
-        if (languages.size() > 64) languages.resize(64);
-        NSMenuItem* langItem = [self addItemTo:root title:ToNS(T(L"Language")) checked:NO enabled:YES block:nil];
-        NSMenu* langMenu = [[NSMenu alloc] init];
-        langMenu.autoenablesItems = NO;
-        langItem.submenu = langMenu;
-        std::wstring choice = i18n::Choice();
-        [self addItemTo:langMenu title:ToNS(T(L"Automatic (system language)")) checked:choice.empty() enabled:YES block:^(id) {
-            i18n::SetChoice(L"");
+        NSMenuItem* batItem = [self addItemTo:root title:ToNS(T(L"Battery & alerts")) checked:NO enabled:YES block:nil];
+        NSMenu* batMenu = [[NSMenu alloc] init];
+        batMenu.autoenablesItems = NO;
+        batItem.submenu = batMenu;
+
+        [self addItemTo:batMenu title:ToNS(T(L"Record battery history")) checked:g_recordHistory enabled:YES block:^(id) {
+            g_recordHistory = !g_recordHistory;
+            macos_prefs::SetBool("RecordBatteryHistory", g_recordHistory);
             [weakSelf refreshAllUI];
         }];
-        [langMenu addItem:[NSMenuItem separatorItem]];
-        for (const auto& l : languages) {
-            std::wstring code = l.code;
-            bool match = (!choice.empty() && ::_wcsicmp(choice.c_str(), code.c_str()) == 0);
-            [self addItemTo:langMenu title:ToNS(l.name) checked:match enabled:YES block:^(id) {
-                i18n::SetChoice(code);
-                [weakSelf refreshAllUI];
-            }];
-        }
-        [langMenu addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:langMenu title:ToNS(T(L"Add your own language...")) checked:NO enabled:YES block:^(id) {
-            i18n::OpenUserFolder();
-        }];
-    }
 
-    // Check battery every
-    {
-        NSMenuItem* pollItem = [self addItemTo:root title:ToNS(T(L"Check battery every")) checked:NO enabled:YES block:nil];
-        NSMenu* pollMenu = [[NSMenu alloc] init];
-        pollMenu.autoenablesItems = NO;
-        pollItem.submenu = pollMenu;
-        uint32_t curSec = g_pollIntervalMs.load() / 1000;
-        for (uint32_t s : kPollSecondsChoices) {
-            std::wstring lbl = s < 60 ? TF(L"{seconds} s", { { L"seconds", std::to_wstring(s) } })
-                                      : TF(L"{minutes} min", { { L"minutes", std::to_wstring(s / 60) } });
-            [self addItemTo:pollMenu title:ToNS(lbl) checked:(curSec == s) enabled:YES block:^(id) {
-                g_pollIntervalMs = s * 1000;
-                macos_prefs::SetInt("PollIntervalSeconds", (int)s);
-                RequestRefresh();
-            }];
-        }
-        [pollMenu addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:pollMenu
-                  title:ToNS(T(L"Pause while the Mac is idle (lets the screen turn off)"))
-                checked:g_idleAwarePolling.load()
-                enabled:YES
-                  block:^(id) {
-            bool on = !g_idleAwarePolling.load();
-            g_idleAwarePolling = on;
-            macos_prefs::SetBool("IdleAwarePolling", on);
-            UpdateEventSources();
-            RequestRefresh();
-        }];
-    }
-
-    // Default battery alert
-    {
-        NSMenuItem* defItem = [self addItemTo:root title:ToNS(T(L"Default battery alert")) checked:NO enabled:YES block:nil];
-        NSMenu* defMenu = [[NSMenu alloc] init];
-        defMenu.autoenablesItems = NO;
-        defItem.submenu = defMenu;
-        [self addItemTo:defMenu title:ToNS(T(L"Off")) checked:(g_defaultThreshold == alerts::kDisabled) enabled:YES block:^(id) {
-            g_defaultThreshold = alerts::kDisabled;
-            macos_prefs::SetInt("DefaultAlertThreshold", alerts::kDisabled);
-            for (const auto& [k, e] : g_entries) {
-                if (alerts::OverrideFor(g_alertOverrides, k) == alerts::kUseDefault) RearmLowAlert(k);
-            }
-            RequestRefresh();
-        }];
-        [defMenu addItem:[NSMenuItem separatorItem]];
-        for (int i = 0; i < alerts::kThresholdCount; ++i) {
-            int thr = alerts::kThresholds[i];
-            [self addItemTo:defMenu
-                      title:[NSString stringWithFormat:@"%d%%", thr]
-                    checked:(g_defaultThreshold == thr)
-                    enabled:YES
-                      block:^(id) {
-                g_defaultThreshold = thr;
-                macos_prefs::SetInt("DefaultAlertThreshold", thr);
+        // Default battery alert
+        {
+            NSMenuItem* defItem = [self addItemTo:batMenu title:ToNS(T(L"Default battery alert")) checked:NO enabled:YES block:nil];
+            NSMenu* defMenu = [[NSMenu alloc] init];
+            defMenu.autoenablesItems = NO;
+            defItem.submenu = defMenu;
+            [self addItemTo:defMenu title:ToNS(T(L"Off")) checked:(g_defaultThreshold == alerts::kDisabled) enabled:YES block:^(id) {
+                g_defaultThreshold = alerts::kDisabled;
+                macos_prefs::SetInt("DefaultAlertThreshold", alerts::kDisabled);
                 for (const auto& [k, e] : g_entries) {
                     if (alerts::OverrideFor(g_alertOverrides, k) == alerts::kUseDefault) RearmLowAlert(k);
                 }
                 RequestRefresh();
             }];
-        }
-        [defMenu addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:defMenu
-                  title:ToNS(T(L"Use this level for all devices"))
-                checked:NO
-                enabled:!g_alertOverrides.empty()
-                  block:^(id) {
-            std::map<std::wstring, int> dropped;
-            dropped.swap(g_alertOverrides);
-            SaveAlertThresholds();
-            for (const auto& [k, thr] : dropped) RearmLowAlert(k);
-            RequestRefresh();
-        }];
-    }
-
-    [self addItemTo:root
-              title:ToNS(T(L"Clear all battery history"))
-            checked:NO
-            enabled:!battery_history::GetStore().samples.empty()
-              block:^(id) {
-        if (!ConfirmAlert(T(L"Clear the battery history of every device? This cannot be undone."))) return;
-        battery_history::ClearAll();
-        [weakSelf refreshAllUI];
-        ui_macos::RefreshHistoryWindowIfOpen();
-    }];
-
-    // Microphone and headset mute
-    {
-        NSMenuItem* micMenuItem = [self addItemTo:root title:ToNS(T(L"Microphone and headset mute")) checked:NO enabled:YES block:nil];
-        NSMenu* micMenu = [[NSMenu alloc] init];
-        micMenu.autoenablesItems = NO;
-        micMenuItem.submenu = micMenu;
-
-        auto firstIdx = [](hotkeys::Action a) -> int {
-            for (size_t i = 0; i < g_bindings.size(); ++i)
-                if (g_bindings[i].action == a) return (int)i;
-            return -1;
-        };
-        auto shortcutKeys = [&](hotkeys::Action a) {
-            int i = firstIdx(a);
-            return hotkeys_macos::MacComboText(i >= 0 ? g_bindings[(size_t)i].combo : hotkeys::DefaultCombo(a));
-        };
-        auto toggleMuteShortcut = [&](hotkeys::Action a) {
-            int i = firstIdx(a);
-            if (i < 0) {
-                hotkeys::Binding b;
-                b.action = a;
-                b.combo = hotkeys::DefaultCombo(a);
-                b.enabled = false;
-                g_bindings.push_back(b);
-                i = (int)g_bindings.size() - 1;
+            [defMenu addItem:[NSMenuItem separatorItem]];
+            for (int i = 0; i < alerts::kThresholdCount; ++i) {
+                int thr = alerts::kThresholds[i];
+                [self addItemTo:defMenu
+                          title:[NSString stringWithFormat:@"%d%%", thr]
+                        checked:(g_defaultThreshold == thr)
+                        enabled:YES
+                          block:^(id) {
+                    g_defaultThreshold = thr;
+                    macos_prefs::SetInt("DefaultAlertThreshold", thr);
+                    for (const auto& [k, e] : g_entries) {
+                        if (alerts::OverrideFor(g_alertOverrides, k) == alerts::kUseDefault) RearmLowAlert(k);
+                    }
+                    RequestRefresh();
+                }];
             }
-            g_bindings[(size_t)i].enabled = !g_bindings[(size_t)i].enabled;
-            SaveBindings();
-            ApplyHotkeys(true);
-        };
-
-        int micIdx = firstIdx(hotkeys::Action::MicMute);
-        int deafIdx = firstIdx(hotkeys::Action::Deafen);
-        [self addItemTo:micMenu
-                  title:ToNS(TF(L"Mute or unmute the microphone ({keys})", { { L"keys", shortcutKeys(hotkeys::Action::MicMute) } }))
-                checked:(micIdx >= 0 && g_bindings[(size_t)micIdx].enabled)
-                enabled:YES
-                  block:^(id) { toggleMuteShortcut(hotkeys::Action::MicMute); }];
-        [self addItemTo:micMenu
-                  title:ToNS(TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", shortcutKeys(hotkeys::Action::Deafen) } }))
-                checked:(deafIdx >= 0 && g_bindings[(size_t)deafIdx].enabled)
-                enabled:YES
-                  block:^(id) { toggleMuteShortcut(hotkeys::Action::Deafen); }];
-
-        if (int sw = firstIdx(hotkeys::Action::SwitchOutput); sw >= 0) {
-            std::wstring now = audio_mute::DeviceName(audio_mute::DefaultId(audio_mute::Flow::Render));
-            std::wstring keys = hotkeys_macos::MacComboText(g_bindings[(size_t)sw].combo);
-            std::wstring lbl = now.empty()
-                ? std::wstring(T(L"Switch output device")) + L" (" + keys + L")"
-                : TF(L"Output: {device} (switch: {keys})", { { L"device", now }, { L"keys", keys } });
-            hotkeys::Binding b = g_bindings[(size_t)sw];
-            [self addItemTo:micMenu title:ToNS(lbl) checked:NO enabled:YES block:^(id) {
-                SwitchAudioDevice(b);
+            [defMenu addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:defMenu
+                      title:ToNS(T(L"Use this level for all devices"))
+                    checked:NO
+                    enabled:!g_alertOverrides.empty()
+                      block:^(id) {
+                std::map<std::wstring, int> dropped;
+                dropped.swap(g_alertOverrides);
+                SaveAlertThresholds();
+                for (const auto& [k, thr] : dropped) RearmLowAlert(k);
+                RequestRefresh();
             }];
         }
-        [micMenu addItem:[NSMenuItem separatorItem]];
-        [self addItemTo:micMenu
-                  title:ToNS(T(L"Show the microphone state next to the devices"))
-                checked:g_micInStrip
-                enabled:YES
+
+        // Warn when...
+        {
+            NSMenuItem* warnItem = [self addItemTo:batMenu title:ToNS(T(L"Warn when...")) checked:NO enabled:YES block:nil];
+            NSMenu* warn = [[NSMenu alloc] init];
+            warn.autoenablesItems = NO;
+            warnItem.submenu = warn;
+
+            NSMenuItem* limItem = [self addItemTo:warn title:ToNS(T(L"Notify when charged to (saves the battery)")) checked:NO enabled:YES block:nil];
+            NSMenu* lim = [[NSMenu alloc] init];
+            lim.autoenablesItems = NO;
+            limItem.submenu = lim;
+            [self addItemTo:lim title:ToNS(T(L"Off")) checked:(g_chargeLimit == 0) enabled:YES block:^(id) {
+                g_chargeLimit = 0;
+                macos_prefs::SetInt("ChargeLimitAlert", 0);
+                for (auto& [k, e] : g_entries) e.limitWarned = false;
+            }];
+            [lim addItem:[NSMenuItem separatorItem]];
+            for (int i = 0; i < alerts::kChargeLimitCount; ++i) {
+                int l = alerts::kChargeLimits[i];
+                [self addItemTo:lim
+                          title:[NSString stringWithFormat:@"%d%%", l]
+                        checked:(g_chargeLimit == l)
+                        enabled:YES
+                          block:^(id) {
+                    g_chargeLimit = l;
+                    macos_prefs::SetInt("ChargeLimitAlert", l);
+                    for (auto& [k, e] : g_entries) e.limitWarned = false;
+                }];
+            }
+
+            [self addItemTo:warn title:ToNS(T(L"Notify when fully charged")) checked:g_chargedAlert enabled:YES block:^(id) {
+                g_chargedAlert = !g_chargedAlert;
+                macos_prefs::SetBool("ChargedAlert", g_chargedAlert);
+            }];
+            [warn addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:warn title:ToNS(T(L"Warn again at 10% and 5%")) checked:g_tieredAlerts enabled:YES block:^(id) {
+                g_tieredAlerts = !g_tieredAlerts;
+                macos_prefs::SetBool("TieredAlerts", g_tieredAlerts);
+            }];
+            [self addItemTo:warn
+                      title:ToNS(T(L"Warn when a battery won't last the day"))
+                    checked:g_shortRuntimeAlert
+                    enabled:g_recordHistory
+                      block:^(id) {
+                g_shortRuntimeAlert = !g_shortRuntimeAlert;
+                macos_prefs::SetBool("ShortRuntimeAlert", g_shortRuntimeAlert);
+            }];
+        }
+
+        // Battery tracking
+        {
+            NSMenuItem* trkItem = [self addItemTo:batMenu title:ToNS(T(L"Battery tracking")) checked:NO enabled:YES block:nil];
+            NSMenu* trk = [[NSMenu alloc] init];
+            trk.autoenablesItems = NO;
+            trkItem.submenu = trk;
+            [self addItemTo:trk title:ToNS(T(L"Time since charge")) checked:g_trackSince enabled:YES block:^(id) {
+                g_trackSince = !g_trackSince;
+                macos_prefs::SetBool("TrackSinceCharge", g_trackSince);
+                [weakSelf refreshAllUI];
+            }];
+            [self addItemTo:trk title:ToNS(T(L"Awake time (rough)")) checked:g_trackAwake enabled:YES block:^(id) {
+                g_trackAwake = !g_trackAwake;
+                macos_prefs::SetBool("TrackAwakeTime", g_trackAwake);
+                [weakSelf refreshAllUI];
+            }];
+        }
+
+        // Disconnect idle Bluetooth controllers
+        {
+            NSMenuItem* idleItem = [self addItemTo:batMenu
+                                             title:ToNS(T(L"Disconnect idle Bluetooth controllers"))
+                                           checked:(g_idleMinutes != 0)
+                                           enabled:YES
+                                             block:nil];
+            NSMenu* idleMenu = [[NSMenu alloc] init];
+            idleMenu.autoenablesItems = NO;
+            idleItem.submenu = idleMenu;
+            [self addItemTo:idleMenu title:ToNS(T(L"Off")) checked:(g_idleMinutes == 0) enabled:YES block:^(id) {
+                g_idleMinutes = 0;
+                macos_prefs::SetInt("IdleControllerDisconnectMinutes", 0);
+                UpdateIdleTargets();
+            }];
+            [idleMenu addItem:[NSMenuItem separatorItem]];
+            for (int mins : controller_idle::kIntervals) {
+                std::wstring lbl = TF(L"After {minutes} minutes without input", { { L"minutes", std::to_wstring(mins) } });
+                [self addItemTo:idleMenu title:ToNS(lbl) checked:(g_idleMinutes == mins) enabled:YES block:^(id) {
+                    g_idleMinutes = mins;
+                    macos_prefs::SetInt("IdleControllerDisconnectMinutes", mins);
+                    UpdateIdleTargets();
+                }];
+            }
+            [idleMenu addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:idleMenu
+                      title:ToNS(T(L"They stay paired: press the home button to reconnect"))
+                    checked:NO
+                    enabled:NO
+                      block:nil];
+        }
+
+        [batMenu addItem:[NSMenuItem separatorItem]];
+        if (!gone.empty()) {
+            NSMenuItem* fgItem = [self addItemTo:batMenu title:ToNS(T(L"Forget a device")) checked:NO enabled:YES block:nil];
+            NSMenu* fg = [[NSMenu alloc] init];
+            fg.autoenablesItems = NO;
+            fgItem.submenu = fg;
+            for (const auto& gk : gone) {
+                [self addItemTo:fg title:ToNS(KnownName(gk) + L"...") checked:NO enabled:YES block:^(id) {
+                    std::wstring q = TF(L"Forget {name}? Its battery history, statistics, name and settings are deleted. If it connects again, it shows up as a new device.",
+                                        { { L"name", EntryName(gk) } });
+                    if (!ConfirmAlert(q)) return;
+                    for (const auto& src : JoinedTo(gk)) ForgetDevice(src);
+                    ForgetDevice(gk);
+                    SavePrefsIfDirty();
+                    [weakSelf refreshAllUI];
+                }];
+            }
+        }
+        [self addItemTo:batMenu
+                  title:ToNS(T(L"Clear all battery history"))
+                checked:NO
+                enabled:!battery_history::GetStore().samples.empty()
                   block:^(id) {
-            g_micInStrip = !g_micInStrip;
-            macos_prefs::SetBool("MicInWidget", g_micInStrip);
-            [weakSelf updateMicWatch];
-            [weakSelf refreshMic];
-        }];
-        [self addItemTo:micMenu
-                  title:ToNS(T(L"Show the microphone state in the menu bar"))
-                checked:g_micIcon
-                enabled:YES
-                  block:^(id) {
-            g_micIcon = !g_micIcon;
-            macos_prefs::SetBool("MicTrayIcon", g_micIcon);
-            [weakSelf updateMicWatch];
-            [weakSelf refreshMic];
+            if (!ConfirmAlert(T(L"Clear the battery history of every device? This cannot be undone."))) return;
+            battery_history::ClearAll();
+            [weakSelf refreshAllUI];
+            ui_macos::RefreshHistoryWindowIfOpen();
         }];
     }
 
-    // Note: "Headset controls (HeadsetControl)" is intentionally omitted on macOS (SPEC.md).
+    // Audio & shortcuts submenu
+    {
+        NSMenuItem* audioItem = [self addItemTo:root title:ToNS(T(L"Audio & shortcuts")) checked:NO enabled:YES block:nil];
+        NSMenu* audioMenu = [[NSMenu alloc] init];
+        audioMenu.autoenablesItems = NO;
+        audioItem.submenu = audioMenu;
 
-    [self addItemTo:root title:ToNS(T(L"Volume mixer...")) checked:NO enabled:YES block:^(id) {
-        BatteryHubAppDelegate* s = weakSelf;
-        if (s && s.mixerItem) ui_macos::ToggleVolumeMixer(s.mixerItem);
-        else ui_macos::ToggleVolumeMixerStandalone();
-    }];
-    [self addItemTo:root title:ToNS(T(L"Show a volume mixer icon in the menu bar")) checked:g_mixerIcon enabled:YES block:^(id) {
-        g_mixerIcon = !g_mixerIcon;
-        macos_prefs::SetBool("MixerTrayIcon", g_mixerIcon);
-        [weakSelf refreshAllUI];
-    }];
-    [self addItemTo:root title:ToNS(T(L"Keyboard shortcuts...")) checked:NO enabled:YES block:^(id) {
-        hotkeys_macos::UnregisterAll();
-        std::vector<hotkeys_macos::AudioDeviceInfo> audioDevs;
-        for (const auto& d : audio_mute::ListDevices()) {
-            audioDevs.push_back({ d.id, d.name, d.capture });
-        }
-        hotkeys_macos::ShowShortcutsWindow(
-            g_bindings,
-            audioDevs,
-            ^(const std::vector<hotkeys::Binding>& updated) {
-                g_bindings = updated;
+        [self addItemTo:audioMenu title:ToNS(T(L"Volume mixer...")) checked:NO enabled:YES block:^(id) {
+            HubbatAppDelegate* s = weakSelf;
+            if (s && s.mixerItem) ui_macos::ToggleVolumeMixer(s.mixerItem);
+            else ui_macos::ToggleVolumeMixerStandalone();
+        }];
+        [self addItemTo:audioMenu title:ToNS(T(L"Show a volume mixer icon in the menu bar")) checked:g_mixerIcon enabled:YES block:^(id) {
+            g_mixerIcon = !g_mixerIcon;
+            macos_prefs::SetBool("MixerMenuBarIcon", g_mixerIcon);
+            [weakSelf refreshAllUI];
+        }];
+
+        // Microphone and headset mute
+        {
+            NSMenuItem* micMenuItem = [self addItemTo:audioMenu title:ToNS(T(L"Microphone and headset mute")) checked:NO enabled:YES block:nil];
+            NSMenu* micMenu = [[NSMenu alloc] init];
+            micMenu.autoenablesItems = NO;
+            micMenuItem.submenu = micMenu;
+
+            auto firstIdx = [](hotkeys::Action a) -> int {
+                for (size_t i = 0; i < g_bindings.size(); ++i)
+                    if (g_bindings[i].action == a) return (int)i;
+                return -1;
+            };
+            auto shortcutKeys = [&](hotkeys::Action a) {
+                int i = firstIdx(a);
+                return hotkeys_macos::MacComboText(i >= 0 ? g_bindings[(size_t)i].combo : hotkeys::DefaultCombo(a));
+            };
+            auto toggleMuteShortcut = [&](hotkeys::Action a) {
+                int i = firstIdx(a);
+                if (i < 0) {
+                    hotkeys::Binding b;
+                    b.action = a;
+                    b.combo = hotkeys::DefaultCombo(a);
+                    b.enabled = false;
+                    g_bindings.push_back(b);
+                    i = (int)g_bindings.size() - 1;
+                }
+                g_bindings[(size_t)i].enabled = !g_bindings[(size_t)i].enabled;
                 SaveBindings();
                 ApplyHotkeys(true);
-            },
-            ^{
-                ApplyHotkeys(false);
-            });
-    }];
-    [self addItemTo:root title:ToNS(T(L"Device dashboard...")) checked:NO enabled:YES block:^(id) {
-        OpenDashboardFor(L"");
-    }];
-    [self addItemTo:root title:ToNS(T(L"Refresh now")) checked:NO enabled:YES block:^(id) {
-        RequestRefresh();
-    }];
-    [self addItemTo:root title:ToNS(T(L"Start at login")) checked:AutostartEnabled() enabled:YES block:^(id) {
-        SetAutostart(!AutostartEnabled());
-    }];
-    [self addItemTo:root title:ToNS(T(L"Request support for a device...")) checked:NO enabled:YES block:^(id) {
-        ui_macos::ShowRequestSupportWindow();
-    }];
-    [self addItemTo:root title:ToNS(T(L"Report a bug...")) checked:NO enabled:YES block:^(id) {
-        std::vector<DeviceStatus> devices;
-        for (const auto& [k, e] : g_entries) devices.push_back(e.st);
-        std::vector<std::wstring> unsupported;
-        for (const auto& s : g_unsupported) unsupported.push_back(s.name);
-        ui_macos::ShowReportBugWindow(devices, unsupported);
-    }];
-    [self addItemTo:root
-              title:ToNS(T(L"Try to read unknown devices (experimental)"))
-            checked:g_autoDetect
-            enabled:YES
-              block:^(id) {
-        g_autoDetect = !g_autoDetect;
-        macos_prefs::SetBool("AutoDetect", g_autoDetect);
-        SetAutoDetectEnabled(g_autoDetect);
-        RequestRefresh();
-    }];
-    [self addItemTo:root title:ToNS(T(L"Support the project...")) checked:NO enabled:YES block:^(id) {
-        OpenUrlUtf8(kSponsorsUrl);
-    }];
+            };
+
+            int micIdx = firstIdx(hotkeys::Action::MicMute);
+            int deafIdx = firstIdx(hotkeys::Action::Deafen);
+            [self addItemTo:micMenu
+                      title:ToNS(TF(L"Mute or unmute the microphone ({keys})", { { L"keys", shortcutKeys(hotkeys::Action::MicMute) } }))
+                    checked:(micIdx >= 0 && g_bindings[(size_t)micIdx].enabled)
+                    enabled:YES
+                      block:^(id) { toggleMuteShortcut(hotkeys::Action::MicMute); }];
+            [self addItemTo:micMenu
+                      title:ToNS(TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", shortcutKeys(hotkeys::Action::Deafen) } }))
+                    checked:(deafIdx >= 0 && g_bindings[(size_t)deafIdx].enabled)
+                    enabled:YES
+                      block:^(id) { toggleMuteShortcut(hotkeys::Action::Deafen); }];
+
+            if (int sw = firstIdx(hotkeys::Action::SwitchOutput); sw >= 0) {
+                std::wstring now = audio_mute::DeviceName(audio_mute::DefaultId(audio_mute::Flow::Render));
+                std::wstring keys = hotkeys_macos::MacComboText(g_bindings[(size_t)sw].combo);
+                std::wstring lbl = now.empty()
+                    ? std::wstring(T(L"Switch output device")) + L" (" + keys + L")"
+                    : TF(L"Output: {device} (switch: {keys})", { { L"device", now }, { L"keys", keys } });
+                hotkeys::Binding b = g_bindings[(size_t)sw];
+                [self addItemTo:micMenu title:ToNS(lbl) checked:NO enabled:YES block:^(id) {
+                    SwitchAudioDevice(b);
+                }];
+            }
+            [micMenu addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:micMenu
+                      title:ToNS(T(L"Show the microphone state next to the devices"))
+                    checked:g_micInStrip
+                    enabled:YES
+                      block:^(id) {
+                g_micInStrip = !g_micInStrip;
+                macos_prefs::SetBool("MicInWidget", g_micInStrip);
+                [weakSelf updateMicWatch];
+                [weakSelf refreshMic];
+            }];
+            [self addItemTo:micMenu
+                      title:ToNS(T(L"Show the microphone state in the menu bar"))
+                    checked:g_micIcon
+                    enabled:YES
+                      block:^(id) {
+                g_micIcon = !g_micIcon;
+                macos_prefs::SetBool("MicMenuBarIcon", g_micIcon);
+                [weakSelf updateMicWatch];
+                [weakSelf refreshMic];
+            }];
+        }
+
+        [audioMenu addItem:[NSMenuItem separatorItem]];
+        [self addItemTo:audioMenu title:ToNS(T(L"Keyboard shortcuts...")) checked:NO enabled:YES block:^(id) {
+            hotkeys_macos::UnregisterAll();
+            std::vector<hotkeys_macos::AudioDeviceInfo> audioDevs;
+            for (const auto& d : audio_mute::ListDevices()) {
+                audioDevs.push_back({ d.id, d.name, d.capture });
+            }
+            hotkeys_macos::ShowShortcutsWindow(
+                g_bindings,
+                audioDevs,
+                ^(const std::vector<hotkeys::Binding>& updated) {
+                    g_bindings = updated;
+                    SaveBindings();
+                    ApplyHotkeys(true);
+                },
+                ^{
+                    ApplyHotkeys(false);
+                });
+        }];
+    }
+
+    // Settings submenu
+    {
+        NSMenuItem* setItem = [self addItemTo:root title:ToNS(T(L"Settings")) checked:NO enabled:YES block:nil];
+        NSMenu* setMenu = [[NSMenu alloc] init];
+        setMenu.autoenablesItems = NO;
+        setItem.submenu = setMenu;
+
+        [self addItemTo:setMenu title:ToNS(T(L"Start at login")) checked:AutostartEnabled() enabled:YES block:^(id) {
+            SetAutostart(!AutostartEnabled());
+        }];
+
+        // Check battery every
+        {
+            NSMenuItem* pollItem = [self addItemTo:setMenu title:ToNS(T(L"Check battery every")) checked:NO enabled:YES block:nil];
+            NSMenu* pollMenu = [[NSMenu alloc] init];
+            pollMenu.autoenablesItems = NO;
+            pollItem.submenu = pollMenu;
+            uint32_t curSec = g_pollIntervalMs.load() / 1000;
+            for (uint32_t s : kPollSecondsChoices) {
+                std::wstring lbl = s < 60 ? TF(L"{seconds} s", { { L"seconds", std::to_wstring(s) } })
+                                          : TF(L"{minutes} min", { { L"minutes", std::to_wstring(s / 60) } });
+                [self addItemTo:pollMenu title:ToNS(lbl) checked:(curSec == s) enabled:YES block:^(id) {
+                    g_pollIntervalMs = s * 1000;
+                    macos_prefs::SetInt("PollIntervalSeconds", (int)s);
+                    RequestRefresh();
+                }];
+            }
+            [pollMenu addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:pollMenu
+                      title:ToNS(T(L"Pause while the Mac is idle (lets the screen turn off)"))
+                    checked:g_idleAwarePolling.load()
+                    enabled:YES
+                      block:^(id) {
+                bool on = !g_idleAwarePolling.load();
+                g_idleAwarePolling = on;
+                macos_prefs::SetBool("IdleAwarePolling", on);
+                UpdateEventSources();
+                RequestRefresh();
+            }];
+        }
+
+        // Language
+        {
+            i18n::Init();
+            auto languages = i18n::Available();
+            if (languages.size() > 64) languages.resize(64);
+            NSMenuItem* langItem = [self addItemTo:setMenu title:ToNS(T(L"Language")) checked:NO enabled:YES block:nil];
+            NSMenu* langMenu = [[NSMenu alloc] init];
+            langMenu.autoenablesItems = NO;
+            langItem.submenu = langMenu;
+            std::wstring choice = i18n::Choice();
+            [self addItemTo:langMenu title:ToNS(T(L"Automatic (system language)")) checked:choice.empty() enabled:YES block:^(id) {
+                i18n::SetChoice(L"");
+                [weakSelf refreshAllUI];
+            }];
+            [langMenu addItem:[NSMenuItem separatorItem]];
+            for (const auto& l : languages) {
+                std::wstring code = l.code;
+                bool match = (!choice.empty() && ::_wcsicmp(choice.c_str(), code.c_str()) == 0);
+                [self addItemTo:langMenu title:ToNS(l.name) checked:match enabled:YES block:^(id) {
+                    i18n::SetChoice(code);
+                    [weakSelf refreshAllUI];
+                }];
+            }
+            [langMenu addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:langMenu title:ToNS(T(L"Add your own language...")) checked:NO enabled:YES block:^(id) {
+                i18n::OpenUserFolder();
+            }];
+        }
+
+        [setMenu addItem:[NSMenuItem separatorItem]];
+        [self addItemTo:setMenu
+                  title:ToNS(T(L"Try to read unknown devices (experimental)"))
+                checked:g_autoDetect
+                enabled:YES
+                  block:^(id) {
+            g_autoDetect = !g_autoDetect;
+            macos_prefs::SetBool("AutoDetect", g_autoDetect);
+            SetAutoDetectEnabled(g_autoDetect);
+            RequestRefresh();
+        }];
+        if (!g_unsupported.empty()) {
+            std::wstring title = TF(L"No battery info ({count})", { { L"count", std::to_wstring(g_unsupported.size()) } });
+            NSMenuItem* unItem = [self addItemTo:setMenu title:ToNS(title) checked:NO enabled:YES block:nil];
+            NSMenu* un = [[NSMenu alloc] init];
+            un.autoenablesItems = NO;
+            unItem.submenu = un;
+            for (const auto& u : g_unsupported) {
+                DeviceStatus copy = u;
+                [self addItemTo:un title:ToNS(u.name) checked:NO enabled:YES block:^(id) {
+                    CopyToClipboard(UnsupportedReport(copy));
+                }];
+            }
+            [un addItem:[NSMenuItem separatorItem]];
+            [self addItemTo:un title:ToNS(T(L"Click a device to copy its diagnostic info")) checked:NO enabled:NO block:nil];
+            [self addItemTo:un title:ToNS(T(L"Device diagnostics...")) checked:NO enabled:YES block:^(id) {
+                ui_macos::ShowRequestSupportWindow();
+            }];
+        }
+    }
+
+    // About hubbat submenu
+    {
+        NSMenuItem* aboutItem = [self addItemTo:root title:ToNS(T(L"About hubbat")) checked:NO enabled:YES block:nil];
+        NSMenu* aboutMenu = [[NSMenu alloc] init];
+        aboutMenu.autoenablesItems = NO;
+        aboutItem.submenu = aboutMenu;
+
+        std::wstring verLabel = TF(L"Current version: {version}", { { L"version", appversion::wide } });
+        [self addItemTo:aboutMenu title:ToNS(verLabel) checked:NO enabled:NO block:nil];
+
+        [aboutMenu addItem:[NSMenuItem separatorItem]];
+        [self addItemTo:aboutMenu title:ToNS(T(L"Device diagnostics...")) checked:NO enabled:YES block:^(id) {
+            ui_macos::ShowRequestSupportWindow();
+        }];
+        [self addItemTo:aboutMenu title:ToNS(T(L"Copy diagnostic report...")) checked:NO enabled:YES block:^(id) {
+            std::vector<DeviceStatus> devices;
+            for (const auto& [k, e] : g_entries) devices.push_back(e.st);
+            std::vector<std::wstring> unsupported;
+            for (const auto& s : g_unsupported) unsupported.push_back(s.name);
+            ui_macos::ShowReportBugWindow(devices, unsupported);
+        }];
+    }
 
     [root addItem:[NSMenuItem separatorItem]];
-    std::wstring verLabel = TF(L"Current version: {version}", { { L"version", appversion::wide } });
-    [self addItemTo:root title:ToNS(verLabel) checked:NO enabled:NO block:nil];
-
-    std::wstring updLabel = g_updateChecking
-        ? T(L"Checking for updates...")
-        : !g_knownUpdate.tag.empty()
-            ? TF(L"Update available: {version}...", { { L"version", Utf8ToWide(g_knownUpdate.tag) } })
-            : g_updateError.empty()
-                ? T(L"Check for updates...")
-                : T(L"Update check failed - try again...");
-    [self addItemTo:root title:ToNS(updLabel) checked:NO enabled:!g_updateChecking block:^(id) {
-        StartUpdateCheck(true);
-    }];
-    [self addItemTo:root title:ToNS(T(L"Install another version...")) checked:NO enabled:YES block:^(id) {
-        OpenUrlUtf8(kReleasesUrl);
-    }];
-    [self addItemTo:root
-              title:ToNS(T(L"Automatically check for updates"))
-            checked:(g_autoUpdate && appversion::official)
-            enabled:appversion::official
-              block:^(id) {
-        if (!appversion::official) return;
-        g_autoUpdate = !g_autoUpdate;
-        macos_prefs::SetBool("AutoCheckUpdates", g_autoUpdate);
-    }];
-
-    [root addItem:[NSMenuItem separatorItem]];
-    [self addItemTo:root title:ToNS(T(L"Quit BatteryHub")) checked:NO enabled:YES block:^(id) {
+    [self addItemTo:root title:ToNS(T(L"Quit hubbat")) checked:NO enabled:YES block:^(id) {
         [NSApp terminate:nil];
     }];
 
@@ -2788,6 +2899,45 @@ void MoveEntry(const std::wstring& key, int dir) {
     });
 }
 
+static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
+    std::string s;
+    s.reserve(96);
+    s += WideToUtf8(it.key);
+    s += '|';
+    s += std::to_string((int)it.kind);
+    s += '|';
+    s += std::to_string(it.percent);
+    s += '|';
+    s += WideToUtf8(it.text);
+    s += '|';
+    s += std::to_string(it.budLeft);
+    s += ',';
+    s += std::to_string(it.budRight);
+    s += ',';
+    s += std::to_string(it.budCase);
+    s += '|';
+    s += (it.charging ? '1' : '0');
+    s += (it.full ? '1' : '0');
+    s += (it.dim ? '1' : '0');
+    s += (it.low ? '1' : '0');
+    s += (it.bluetooth ? '1' : '0');
+    s += (it.glow ? '1' : '0');
+    s += (it.alert ? '1' : '0');
+    s += '|';
+    s += std::to_string(it.link);
+    s += ',';
+    s += std::to_string(it.color);
+    s += ',';
+    s += std::to_string((int)it.accent);
+    s += ',';
+    s += std::to_string((unsigned)it.glyph);
+    s += '|';
+    s += WideToUtf8(it.iconFile);
+    s += '|';
+    s += WideToUtf8(it.label);
+    return s;
+}
+
 - (void)refreshStatusItems {
     bool isDark = ui_macos::IsDarkMenuBar();
     std::wstring summary;
@@ -2795,68 +2945,129 @@ void MoveEntry(const std::wstring& key, int dir) {
 
     if (g_wantWidget) {
         // Remove individual device icons
-        if (self.deviceItems) {
+        if (self.deviceItems && self.deviceItems.count > 0) {
             for (NSStatusItem* it in self.deviceItems) {
                 [[NSStatusBar systemStatusBar] removeStatusItem:it];
             }
             [self.deviceItems removeAllObjects];
+            g_deviceItemKeys.clear();
+            g_deviceItemSigs.clear();
         }
         if (self.placeholderItem) {
             [[NSStatusBar systemStatusBar] removeStatusItem:self.placeholderItem];
             self.placeholderItem = nil;
+            g_placeholderSig.clear();
         }
+        bool created = false;
         if (!self.stripItem) {
             self.stripItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
             self.stripItem.button.target = self;
             self.stripItem.button.action = @selector(stripClicked:);
             [self.stripItem.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
+            created = true;
         }
-        self.stripItem.button.image = ui_macos::RenderStripImage(
-            stripItems, g_stripStyle, g_showPercentSign, g_connectionIcons,
-            g_animateCharging, _animPhase, g_brandColors, isDark);
+        std::string stripSig;
+        stripSig.reserve(stripItems.size() * 96 + 64);
+        stripSig += (isDark ? 'D' : 'L');
+        stripSig += std::to_string((int)g_stripStyle);
+        stripSig += (g_showPercentSign ? '1' : '0');
+        stripSig += (g_connectionIcons ? '1' : '0');
+        stripSig += (g_animateCharging ? '1' : '0');
+        stripSig += std::to_string(g_animateCharging ? _animPhase : 0);
+        stripSig += (g_brandColors ? '1' : '0');
+        stripSig += '|';
+        for (const auto& si : stripItems) {
+            stripSig += StripItemRenderSig(si);
+            stripSig += ';';
+        }
+        if (created || g_stripRenderMemo.Update(stripSig)) {
+            self.stripItem.button.image = ui_macos::RenderStripImage(
+                stripItems, g_stripStyle, g_showPercentSign, g_connectionIcons,
+                g_animateCharging, _animPhase, g_brandColors, isDark);
+        }
         self.stripItem.button.toolTip = ToNS(summary);
     } else {
-        // Individual NSStatusItem per device
+        // Individual NSStatusItem per device (reuse items when ordered keys match)
         if (self.stripItem) {
             [[NSStatusBar systemStatusBar] removeStatusItem:self.stripItem];
             self.stripItem = nil;
+            g_stripRenderMemo.Reset();
         }
         if (!self.deviceItems) self.deviceItems = [NSMutableArray array];
-        for (NSStatusItem* it in self.deviceItems) {
-            [[NSStatusBar systemStatusBar] removeStatusItem:it];
-        }
-        [self.deviceItems removeAllObjects];
 
         std::vector<TrayEntry*> shown = OrderedEntries(true);
         if (shown.empty()) {
+            if (self.deviceItems.count > 0) {
+                for (NSStatusItem* it in self.deviceItems) {
+                    [[NSStatusBar systemStatusBar] removeStatusItem:it];
+                }
+                [self.deviceItems removeAllObjects];
+                g_deviceItemKeys.clear();
+                g_deviceItemSigs.clear();
+            }
+            bool created = false;
             if (!self.placeholderItem) {
                 self.placeholderItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
                 self.placeholderItem.button.target = self;
                 self.placeholderItem.button.action = @selector(placeholderClicked:);
                 [self.placeholderItem.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
+                created = true;
             }
-            self.placeholderItem.button.image = ui_macos::RenderPlaceholderStatusImage(isDark);
-            self.placeholderItem.button.toolTip = [NSString stringWithFormat:@"BatteryHub\n%@",
+            std::string pSig = isDark ? "D" : "L";
+            if (created || g_placeholderSig != pSig) {
+                g_placeholderSig = pSig;
+                self.placeholderItem.button.image = ui_macos::RenderPlaceholderStatusImage(isDark);
+            }
+            self.placeholderItem.button.toolTip = [NSString stringWithFormat:@"hubbat\n%@",
                                                    ToNS(T(L"No devices with battery info found"))];
         } else {
             if (self.placeholderItem) {
                 [[NSStatusBar systemStatusBar] removeStatusItem:self.placeholderItem];
                 self.placeholderItem = nil;
+                g_placeholderSig.clear();
             }
-            for (size_t i = 0; i < shown.size() && i < stripItems.size(); ++i) {
+            size_t count = std::min(shown.size(), stripItems.size());
+            std::vector<std::wstring> newKeys;
+            newKeys.reserve(count);
+            for (size_t i = 0; i < count; ++i) newKeys.push_back(shown[i]->st.key);
+
+            bool sameLayout = (newKeys == g_deviceItemKeys && self.deviceItems.count == count);
+            if (!sameLayout) {
+                for (NSStatusItem* it in self.deviceItems) {
+                    [[NSStatusBar systemStatusBar] removeStatusItem:it];
+                }
+                [self.deviceItems removeAllObjects];
+                g_deviceItemKeys = std::move(newKeys);
+                g_deviceItemSigs.assign(count, std::string{});
+                for (size_t i = 0; i < count; ++i) {
+                    TrayEntry* e = shown[i];
+                    NSStatusItem* item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+                    item.button.target = self;
+                    item.button.action = @selector(deviceItemClicked:);
+                    [item.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
+                    StatusItemTag* tag = [[StatusItemTag alloc] init];
+                    tag.key = e->st.key;
+                    item.button.cell.representedObject = tag;
+                    [self.deviceItems addObject:item];
+                }
+            }
+            for (size_t i = 0; i < count; ++i) {
                 TrayEntry* e = shown[i];
                 const auto& si = stripItems[i];
-                NSStatusItem* item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-                item.button.target = self;
-                item.button.action = @selector(deviceItemClicked:);
-                [item.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
-                StatusItemTag* tag = [[StatusItemTag alloc] init];
-                tag.key = e->st.key;
-                item.button.cell.representedObject = tag;
-                item.button.image = ui_macos::RenderDeviceStatusImage(
-                    si, g_trayDeviceIcons, g_brandColors, isDark, device_prefs::WarnLevel(e->st.key));
+                NSStatusItem* item = self.deviceItems[i];
+                int warnLevel = device_prefs::WarnLevel(e->st.key);
+                std::string sig = (isDark ? "D" : "L");
+                sig += (g_trayDeviceIcons ? '1' : '0');
+                sig += (g_brandColors ? '1' : '0');
+                sig += std::to_string(warnLevel);
+                sig += '|';
+                sig += StripItemRenderSig(si);
+                if (g_deviceItemSigs[i] != sig) {
+                    g_deviceItemSigs[i] = std::move(sig);
+                    item.button.image = ui_macos::RenderDeviceStatusImage(
+                        si, g_trayDeviceIcons, g_brandColors, isDark, warnLevel);
+                }
                 item.button.toolTip = [NSString stringWithFormat:@"%@\n%@", ToNS(DisplayName(*e)), ToNS(StatusText(*e))];
-                [self.deviceItems addObject:item];
             }
         }
     }
@@ -2974,31 +3185,62 @@ void MoveEntry(const std::wstring& key, int dir) {
 }
 
 - (void)updateAnimationTimer {
+    bool anyCharging = false;
     if (g_animateCharging) {
+        for (const auto* e : OrderedEntries(true)) {
+            if (e->st.connected && !e->st.asleep && e->st.charging && !e->st.full && e->st.percent < 100) {
+                anyCharging = true;
+                break;
+            }
+        }
+    }
+    g_lastChargingActive = anyCharging;
+    if (g_animateCharging && anyCharging) {
         if (!self.animTimer) {
-            __weak BatteryHubAppDelegate* weakSelf = self;
+            __weak HubbatAppDelegate* weakSelf = self;
             self.animTimer = [NSTimer scheduledTimerWithTimeInterval:0.65
                                                              repeats:YES
                                                                block:^(NSTimer*) {
-                BatteryHubAppDelegate* s = weakSelf;
+                HubbatAppDelegate* s = weakSelf;
                 if (!s) return;
-                bool anyCharging = false;
-                for (const auto* e : OrderedEntries(true)) {
-                    if (e->st.connected && !e->st.asleep && e->st.charging && !e->st.full && e->st.percent < 100) {
-                        anyCharging = true;
-                        break;
-                    }
-                }
-                if (anyCharging) {
-                    s.animPhase = (s.animPhase + 1) % 4;
-                    [s refreshStatusItems];
-                }
+                s.animPhase = (s.animPhase + 1) % 4;
+                [s refreshStatusItems];
             }];
+            self.animTimer.tolerance = 0.08;
         }
     } else {
         [self.animTimer invalidate];
         self.animTimer = nil;
     }
+}
+
+- (void)handleHotplugEvent {
+    if (!self.hotplugArmed) return;
+    if (self.hotplugDebounceTimer) {
+        dispatch_source_cancel(self.hotplugDebounceTimer);
+        self.hotplugDebounceTimer = nil;
+    }
+    __weak HubbatAppDelegate* weakSelf = self;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (!timer) return;
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, 400LL * NSEC_PER_MSEC),
+                              DISPATCH_TIME_FOREVER,
+                              50ULL * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        HubbatAppDelegate* s = weakSelf;
+        if (s && s.hotplugDebounceTimer == timer) {
+            dispatch_source_cancel(timer);
+            s.hotplugDebounceTimer = nil;
+        }
+        InvalidateBtCaches();
+        RequestMonitor(refresh_policy::Mode::Arrival, DevicesWithLevel());
+        for (auto& src : g_sources) src->DevicesChanged();
+        if (g_idleDisconnector && g_idleDisconnectorRunning) g_idleDisconnector->DevicesChanged();
+        RequestRefresh(2000);
+    });
+    self.hotplugDebounceTimer = timer;
+    dispatch_resume(timer);
 }
 
 - (void)onPollResults:(std::vector<DeviceStatus>)results {
@@ -3008,6 +3250,7 @@ void MoveEntry(const std::wstring& key, int dir) {
 - (void)bluetoothDidConnect:(IOBluetoothUserNotification*)notif device:(IOBluetoothDevice*)dev {
     (void)notif;
     (void)dev;
+    InvalidateBtCaches();
     RequestMonitor(refresh_policy::Mode::Arrival, DevicesWithLevel());
     RequestRefresh(2500);
 }
@@ -3018,11 +3261,11 @@ void MoveEntry(const std::wstring& key, int dir) {
 
     SetupNotifications();
 
-    g_wantWidget = macos_prefs::GetBool("TaskbarWidget", true);
+    g_wantWidget = macos_prefs::GetBool("MenuBarStrip", true);
     int styleVal = macos_prefs::GetInt("WidgetStyle", 0);
     g_stripStyle = (styleVal >= 0 && styleVal <= 3) ? (ui_macos::StripStyle)styleVal : ui_macos::StripStyle::Icon;
     g_floatingWidget = macos_prefs::GetBool("FloatingWidget", false);
-    g_trayDeviceIcons = macos_prefs::GetBool("TrayDeviceIcons", false);
+    g_trayDeviceIcons = macos_prefs::GetBool("MenuBarDeviceIcons", false);
     g_hideLastKnown = macos_prefs::GetBool("HideLastKnownDevices", false);
     g_keepMouseLastKnown = macos_prefs::GetBool("KeepMouseLastKnown", false);
     g_showDisconnectedDevices = macos_prefs::GetBool("ShowDisconnectedDevices", false);
@@ -3050,9 +3293,9 @@ void MoveEntry(const std::wstring& key, int dir) {
     g_idleMinutes = controller_idle::ValidInterval((uint32_t)macos_prefs::GetInt("IdleControllerDisconnectMinutes", 0));
     g_idleAwarePolling = macos_prefs::GetBool("IdleAwarePolling", false);
     g_pollIntervalMs = (uint32_t)std::clamp(macos_prefs::GetInt("PollIntervalSeconds", 60), 30, 86400) * 1000;
-    g_micIcon = macos_prefs::GetBool("MicTrayIcon", false);
+    g_micIcon = macos_prefs::GetBool("MicMenuBarIcon", false);
     g_micInStrip = macos_prefs::GetBool("MicInWidget", false);
-    g_mixerIcon = macos_prefs::GetBool("MixerTrayIcon", false);
+    g_mixerIcon = macos_prefs::GetBool("MixerMenuBarIcon", false);
     g_nowPlayingEnabled = macos_prefs::GetBool("NowPlayingPanel", false);
 
     i18n::Init();
@@ -3064,7 +3307,6 @@ void MoveEntry(const std::wstring& key, int dir) {
     battery_history::Initialize(g_demo);
     battery_intelligence::Initialize(g_demo);
     LoadBindings();
-    LoadUpdatesState();
 
     ui_macos::SetFloatingWidgetCallbacks(
         [](int clickId, const std::wstring& key) {
@@ -3094,10 +3336,10 @@ void MoveEntry(const std::wstring& key, int dir) {
     ApplyHotkeys(true);
 
     // Scroll wheel on Volume Mixer status bar icon adjusts CoreAudio master volume
-    __weak BatteryHubAppDelegate* weakSelf = self;
+    __weak HubbatAppDelegate* weakSelf = self;
     self.scrollMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
                                                                handler:^NSEvent*(NSEvent* ev) {
-        BatteryHubAppDelegate* s = weakSelf;
+        HubbatAppDelegate* s = weakSelf;
         if (s && g_mixerIcon && s.mixerItem && s.mixerItem.button && s.mixerItem.button.window) {
             NSPoint scrPt = [NSEvent mouseLocation];
             NSRect itemFrame = s.mixerItem.button.window.frame;
@@ -3138,10 +3380,25 @@ void MoveEntry(const std::wstring& key, int dir) {
                       object:nil
                        queue:[NSOperationQueue mainQueue]
                   usingBlock:^(NSNotification*) {
+        InvalidateBtCaches();
         RequestMonitor(refresh_policy::Mode::Resume, std::move(g_awakeBeforeSleep));
         g_awakeBeforeSleep.clear();
         for (auto& src : g_sources) src->DevicesChanged();
+        if (g_idleDisconnector && g_idleDisconnectorRunning) g_idleDisconnector->DevicesChanged();
         RequestRefresh(4000);
+    }];
+
+    // Menu bar / system appearance change observer (light <-> dark mode)
+    self.themeObserver = [[NSDistributedNotificationCenter defaultCenter]
+        addObserverForName:@"AppleInterfaceThemeChangedNotification"
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification*) {
+        g_stripRenderMemo.Reset();
+        g_placeholderSig.clear();
+        std::fill(g_deviceItemSigs.begin(), g_deviceItemSigs.end(), std::string{});
+        HubbatAppDelegate* s = weakSelf;
+        if (s) [s refreshAllUI];
     }];
 
     // Bluetooth connect notifications
@@ -3151,27 +3408,26 @@ void MoveEntry(const std::wstring& key, int dir) {
     } @catch (NSException*) {
     }
 
-    // IOHIDManager hotplug watcher on main runloop
+    // IOHIDManager hotplug watcher on main runloop (armed after initial cold-enumeration burst)
+    self.hotplugArmed = NO;
     self.hotplugHidManager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
     if (self.hotplugHidManager) {
         IOHIDManagerSetDeviceMatching(self.hotplugHidManager, nullptr);
         auto onHotplug = [](void*, IOReturn, void*, IOHIDDeviceRef) {
-            RequestMonitor(refresh_policy::Mode::Arrival, DevicesWithLevel());
-            for (auto& src : g_sources) src->DevicesChanged();
-            RequestRefresh(2000);
+            if (g_delegate) [g_delegate handleHotplugEvent];
         };
         IOHIDManagerRegisterDeviceMatchingCallback(self.hotplugHidManager, onHotplug, nullptr);
         IOHIDManagerRegisterDeviceRemovalCallback(self.hotplugHidManager, onHotplug, nullptr);
         IOHIDManagerScheduleWithRunLoop(self.hotplugHidManager, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            HubbatAppDelegate* s = weakSelf;
+            if (s) s.hotplugArmed = YES;
+        });
     }
 
-    // Idle controller disconnector + HID push event listener
+    // Idle controller disconnector (started lazily in UpdateIdleTargets only when enabled with targets)
     if (!g_demo) {
-        struct MainSink final : IRefreshSink {
-            void RequestRefresh(std::uint32_t delayMs) override { ::RequestRefresh(delayMs); }
-        };
-        static MainSink mainSink;
-        auto idle = std::make_unique<controller_idle::Disconnector>(
+        g_idleDisconnector = std::make_unique<controller_idle::Disconnector>(
             [](const std::wstring& key, const std::wstring& name, int minutes) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     (void)key;
@@ -3182,18 +3438,18 @@ void MoveEntry(const std::wstring& key, int dir) {
                 });
             },
             [](const std::wstring& line) { TraceLine(line); });
-        g_idleDisconnector = idle.get();
-        g_sources.push_back(std::move(idle));
-        for (auto& src : g_sources) src->Start(mainSink);
+        g_idleDisconnectorRunning = false;
     }
     UpdateEventSources();
 
-    // Automatic update timer (checked every 60s, actual network check respects updates::CheckSchedule)
-    self.updateTimer = [NSTimer scheduledTimerWithTimeInterval:60.0 repeats:YES block:^(NSTimer*) {
-        if (appversion::official && g_autoUpdate && !g_updateChecking && g_updateSchedule.Due(UnixNow())) {
-            StartUpdateCheck(false);
+    watch_sync::Initialize(g_demo, [] { RequestRefresh(0); });
+    if (!g_demo) {
+        watch_battery::WatchConfig wcfg = LoadWatchConfigFromPrefs();
+        if (wcfg.enabled && wcfg.token.empty()) {
+            wcfg.token = watch_sync::EnsureToken();
         }
-    }];
+        watch_sync::Configure(wcfg);
+    }
 
     g_workerThread = std::thread(WorkerLoop);
 
@@ -3210,20 +3466,32 @@ void MoveEntry(const std::wstring& key, int dir) {
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     (void)notification;
+    watch_sync::Shutdown();
     if (self.scrollMonitor) {
         [NSEvent removeMonitor:self.scrollMonitor];
         self.scrollMonitor = nil;
     }
     [self.animTimer invalidate];
     self.animTimer = nil;
-    [self.updateTimer invalidate];
-    self.updateTimer = nil;
+    if (self.hotplugDebounceTimer) {
+        dispatch_source_cancel(self.hotplugDebounceTimer);
+        self.hotplugDebounceTimer = nil;
+    }
+    if (g_refreshTimer) {
+        dispatch_source_cancel(g_refreshTimer);
+        g_refreshTimer = nil;
+    }
+    if (self.themeObserver) {
+        [[NSDistributedNotificationCenter defaultCenter] removeObserver:self.themeObserver];
+        self.themeObserver = nil;
+    }
 
     if (self.btConnectNotif) {
         [(IOBluetoothUserNotification*)self.btConnectNotif unregister];
         self.btConnectNotif = nil;
     }
     if (self.hotplugHidManager) {
+        self.hotplugArmed = NO;
         IOHIDManagerUnscheduleFromRunLoop(self.hotplugHidManager, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
         CFRelease(self.hotplugHidManager);
         self.hotplugHidManager = nullptr;
@@ -3234,7 +3502,11 @@ void MoveEntry(const std::wstring& key, int dir) {
     for (auto& src : g_sources) src->Stop();
     g_sources.clear();
     g_hidListener = nullptr;
-    g_idleDisconnector = nullptr;
+    if (g_idleDisconnector) {
+        if (g_idleDisconnectorRunning) g_idleDisconnector->Stop();
+        g_idleDisconnector.reset();
+        g_idleDisconnectorRunning = false;
+    }
 
     {
         std::lock_guard<std::mutex> lock(g_workerMu);
@@ -3256,17 +3528,31 @@ void MoveEntry(const std::wstring& key, int dir) {
         [[NSStatusBar systemStatusBar] removeStatusItem:it];
     }
     [self.deviceItems removeAllObjects];
+    g_deviceItemKeys.clear();
+    g_deviceItemSigs.clear();
 
+    FlushPendingChargeRecords();
     SavePrefsIfDirty();
-    if (!g_demo) DeleteStatusSnapshot();
+    if (!g_demo) {
+        DeleteStatusSnapshot();
+        g_statusJsonMemo.Reset();
+    }
 
-    g_ipcStop = true;
-    if (g_ipcListenFd >= 0) {
-        ::shutdown(g_ipcListenFd, SHUT_RDWR);
+    if (g_sigTermSource) {
+        dispatch_source_cancel(g_sigTermSource);
+        g_sigTermSource = nil;
+    }
+    if (g_sigIntSource) {
+        dispatch_source_cancel(g_sigIntSource);
+        g_sigIntSource = nil;
+    }
+    if (g_ipcSource) {
+        dispatch_source_cancel(g_ipcSource);
+        g_ipcSource = nil;
+    } else if (g_ipcListenFd >= 0) {
         ::close(g_ipcListenFd);
         g_ipcListenFd = -1;
     }
-    if (g_ipcThread.joinable()) g_ipcThread.join();
     std::string sockPath = SocketPath();
     if (!sockPath.empty()) ::unlink(sockPath.c_str());
 
@@ -3349,22 +3635,50 @@ bool AcquireLockAndStartIpc() {
         return false;
     }
 
+    // Clean shutdown on SIGTERM / SIGINT via GCD signal sources
+    ::signal(SIGTERM, SIG_IGN);
+    ::signal(SIGINT, SIG_IGN);
+    g_sigTermSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    if (g_sigTermSource) {
+        dispatch_source_set_event_handler(g_sigTermSource, ^{
+            [NSApp terminate:nil];
+        });
+        dispatch_resume(g_sigTermSource);
+    }
+    g_sigIntSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, dispatch_get_main_queue());
+    if (g_sigIntSource) {
+        dispatch_source_set_event_handler(g_sigIntSource, ^{
+            [NSApp terminate:nil];
+        });
+        dispatch_resume(g_sigIntSource);
+    }
+
     std::string sockPath = SocketPath();
     ::unlink(sockPath.c_str());
     g_ipcListenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (g_ipcListenFd >= 0) {
+        int flags = ::fcntl(g_ipcListenFd, F_GETFL, 0);
+        if (flags >= 0) ::fcntl(g_ipcListenFd, F_SETFL, flags | O_NONBLOCK);
+        ::fcntl(g_ipcListenFd, F_SETFD, FD_CLOEXEC);
+
         struct sockaddr_un addr{};
         addr.sun_family = AF_UNIX;
         if (sockPath.size() < sizeof(addr.sun_path)) {
             std::snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sockPath.c_str());
-            if (::bind(g_ipcListenFd, (struct sockaddr*)&addr, sizeof(addr)) == 0 && ::listen(g_ipcListenFd, 4) == 0) {
-                g_ipcThread = std::thread([] {
-                    while (!g_ipcStop.load()) {
-                        struct pollfd pfd{ g_ipcListenFd, POLLIN, 0 };
-                        int rc = ::poll(&pfd, 1, 250);
-                        if (rc <= 0 || g_ipcStop.load()) continue;
-                        int cfd = ::accept(g_ipcListenFd, nullptr, nullptr);
-                        if (cfd < 0) continue;
+        }
+        if (sockPath.size() < sizeof(addr.sun_path) &&
+            ::bind(g_ipcListenFd, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
+            ::listen(g_ipcListenFd, 4) == 0) {
+            if (!g_ipcQueue) {
+                g_ipcQueue = dispatch_queue_create("local.hubbat.app.ipc", DISPATCH_QUEUE_SERIAL);
+            }
+            const int listenFd = g_ipcListenFd;
+            dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)listenFd, 0, g_ipcQueue);
+            if (src) {
+                dispatch_source_set_event_handler(src, ^{
+                    for (;;) {
+                        int cfd = ::accept(listenFd, nullptr, nullptr);
+                        if (cfd < 0) break;
                         char buf[64] = {};
                         ssize_t n = ::recv(cfd, buf, sizeof(buf) - 1, 0);
                         if (n > 0 && std::strncmp(buf, "QUIT", 4) == 0) {
@@ -3379,6 +3693,12 @@ bool AcquireLockAndStartIpc() {
                         ::close(cfd);
                     }
                 });
+                dispatch_source_set_cancel_handler(src, ^{
+                    ::close(listenFd);
+                    if (g_ipcListenFd == listenFd) g_ipcListenFd = -1;
+                });
+                g_ipcSource = src;
+                dispatch_resume(src);
             } else {
                 ::close(g_ipcListenFd);
                 g_ipcListenFd = -1;
@@ -3496,7 +3816,7 @@ int RunDeviceListCli(bool jsonMode, bool textMode, bool demo) {
                 Accent accent = BrandOf(s);
                 std::wstring line = s.name + L"  [" + s.via + L"]  " +
                     (accent != Accent::None ? L"{" + std::wstring(StyleOf(accent).name) + L"}  " : L"");
-                if (!s.connected) line += L"off / not connected";
+                if (!s.connected) line += (!s.note.empty() ? s.note : L"off / not connected");
                 else if (s.asleep) line += L"asleep";
                 else if (!s.levelText.empty()) line += s.levelText;
                 else if (s.percent >= 0) line += std::to_wstring(s.percent) + L"%";
@@ -3504,7 +3824,7 @@ int RunDeviceListCli(bool jsonMode, bool textMode, bool demo) {
                 if (!s.detail.empty()) line += L" (" + s.detail + L")";
                 if (s.full || (s.charging && s.percent >= 100)) line += L", fully charged";
                 else if (s.charging) line += L", charging";
-                if (!s.note.empty() && s.percent < 0) line += L", " + s.note;
+                if (s.connected && !s.note.empty() && s.percent < 0) line += L", " + s.note;
                 if (s.millivolts) line += L", " + std::to_wstring(s.millivolts) + L" mV";
                 line += L"   (" + s.key + L")";
                 std::string u = WideToUtf8(line);
@@ -3570,8 +3890,8 @@ int main(int argc, char* argv[]) {
 
     if (flagHelp) {
         std::printf(
-            "BatteryHub %s (macOS)\n\n"
-            "Usage: BatteryHub [options]\n"
+            "hubbat %s (macOS)\n\n"
+            "Usage: hubbat [options]\n"
             "  --list         Print devices and battery levels\n"
             "  --json         Print a JSON array of devices and battery levels\n"
             "  --text         Print compact one-line battery status\n"
@@ -3579,9 +3899,9 @@ int main(int argc, char* argv[]) {
             "  --events [sec] Print push events from wireless receivers (default 60 s)\n"
             "  --demo         Show sample devices\n"
             "  --history      Open battery history on launch\n"
-            "  --report       Open the \"Request support for a device\" window\n"
-            "  --report-bug   Open the \"Report a bug\" window\n"
-            "  --trace        Log every poll to ~/Library/Logs/BatteryHub-trace.log\n"
+            "  --report       Open the \"Device diagnostics\" window\n"
+            "  --report-bug   Open the \"Copy diagnostic report\" window\n"
+            "  --trace        Log every poll to ~/Library/Logs/hubbat-trace.log\n"
             "  --quit         Quit a running instance cleanly\n",
             appversion::text);
         return 0;
@@ -3616,11 +3936,10 @@ int main(int argc, char* argv[]) {
     @autoreleasepool {
         NSApplication* app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        BatteryHubAppDelegate* delegate = [[BatteryHubAppDelegate alloc] init];
+        HubbatAppDelegate* delegate = [[HubbatAppDelegate alloc] init];
         app.delegate = delegate;
         [app run];
     }
     return 0;
 }
 
-#endif  // __APPLE__

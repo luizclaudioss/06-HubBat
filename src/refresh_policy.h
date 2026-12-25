@@ -1,6 +1,6 @@
 #pragma once
 // When to poll again after sign-in, a resume or a device arrival, while battery levels are often not
-// readable yet. Plain C++ so it can be tested without Windows.
+// readable yet. Plain C++ so it can be tested without hardware.
 #include "devices.h"
 
 #include <algorithm>

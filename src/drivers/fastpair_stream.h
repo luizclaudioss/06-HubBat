@@ -1,6 +1,6 @@
 #pragma once
 // Google Fast Pair Message Stream: the RFCOMM channel (service {df21fe2c-2515-4fdb-8886-f12c4d67927c})
-// that Fast Pair devices open next to their audio profiles. Kept independent of Win32 so captured
+// that Fast Pair devices open next to their audio profiles. Kept independent of platform so captured
 // bytes can be unit-tested without the device.
 //
 // Each message: [group][code][length, 2 bytes big-endian][data...]. Messages may be split across or
@@ -25,7 +25,7 @@ struct Info {
     bool hasModelId = false;
     std::uint32_t modelId = 0;     // 24-bit Fast Pair model id
     bool hasLeAddress = false;
-    std::uint64_t leAddress = 0;   // 48-bit, as Windows' BluetoothLEDevice expects it (aa:bb:.. = 0xaabb..)
+    std::uint64_t leAddress = 0;   // 48-bit, as the host' BluetoothLEDevice expects it (aa:bb:.. = 0xaabb..)
 };
 
 // Reads every complete message in `data` and records the ones above (later ones win). Returns the number

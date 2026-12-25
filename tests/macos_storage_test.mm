@@ -80,7 +80,7 @@ struct SandboxGuard {
     SandboxGuard() {
         const char* h = std::getenv("HOME");
         if (h) { hadHome = true; origHome = h; }
-        const char* l = std::getenv("LOCALAPPDATA");
+        const char* l = std::getenv("HUBBAT_DATA_DIR");
         if (l) { hadLocal = true; origLocal = l; }
 
         const char* tmp = std::getenv("TMPDIR");
@@ -92,36 +92,36 @@ struct SandboxGuard {
         EnsureDir(homeDir);
         EnsureDir(localDir);
         ::setenv("HOME", homeDir.c_str(), 1);
-        ::unsetenv("LOCALAPPDATA");
+        ::unsetenv("HUBBAT_DATA_DIR");
     }
 
     ~SandboxGuard() {
         if (hadHome) ::setenv("HOME", origHome.c_str(), 1);
         else ::unsetenv("HOME");
-        if (hadLocal) ::setenv("LOCALAPPDATA", origLocal.c_str(), 1);
-        else ::unsetenv("LOCALAPPDATA");
+        if (hadLocal) ::setenv("HUBBAT_DATA_DIR", origLocal.c_str(), 1);
+        else ::unsetenv("HUBBAT_DATA_DIR");
         RemoveDirRecursive(root);
     }
 };
 
 void TestSandboxPaths(const SandboxGuard& sb) {
-    // Without LOCALAPPDATA, resolves to $HOME/Library/Application Support/WirelessBattery.
-    ::unsetenv("LOCALAPPDATA");
-    assert(macos_prefs::AppSupportDir() == Utf8ToWide(sb.homeDir + "/Library/Application Support/WirelessBattery"));
-    assert(StatusSnapshotPath() == Utf8ToWide(sb.homeDir + "/Library/Application Support/WirelessBattery/status.json"));
+    // Without HUBBAT_DATA_DIR, resolves to $HOME/Library/Application Support/hubbat.
+    ::unsetenv("HUBBAT_DATA_DIR");
+    assert(macos_prefs::AppSupportDir() == Utf8ToWide(sb.homeDir + "/Library/Application Support/hubbat"));
+    assert(StatusSnapshotPath() == Utf8ToWide(sb.homeDir + "/Library/Application Support/hubbat/status.json"));
 
-    // With LOCALAPPDATA set, resolves to $LOCALAPPDATA/WirelessBattery.
-    ::setenv("LOCALAPPDATA", sb.localDir.c_str(), 1);
-    assert(macos_prefs::AppSupportDir() == Utf8ToWide(sb.localDir + "/WirelessBattery"));
-    assert(macos_prefs::PrefsPath() == Utf8ToWide(sb.localDir + "/WirelessBattery/prefs.plist"));
-    assert(StatusSnapshotPath() == Utf8ToWide(sb.localDir + "/WirelessBattery/status.json"));
+    // With HUBBAT_DATA_DIR set, resolves to $HUBBAT_DATA_DIR/hubbat.
+    ::setenv("HUBBAT_DATA_DIR", sb.localDir.c_str(), 1);
+    assert(macos_prefs::AppSupportDir() == Utf8ToWide(sb.localDir + "/hubbat"));
+    assert(macos_prefs::PrefsPath() == Utf8ToWide(sb.localDir + "/hubbat/prefs.plist"));
+    assert(StatusSnapshotPath() == Utf8ToWide(sb.localDir + "/hubbat/status.json"));
 }
 
 void TestI18n(const SandboxGuard& sb) {
     macos_prefs::ResetForTests();
 
     // Install custom user language (RTL) and custom override inside sandboxed user lang folder.
-    const std::string userLangDir = sb.localDir + "/WirelessBattery/lang";
+    const std::string userLangDir = sb.localDir + "/hubbat/lang";
     WriteTextFile(userLangDir + "/zz-rtl.txt",
                   "@code = zz-rtl\n"
                   "@name = Test RTL\n"
@@ -334,7 +334,7 @@ void TestHistoryAndIntelligence() {
 }
 
 void TestStatusJson(const SandboxGuard& sb) {
-    const std::string expectedPath = sb.localDir + "/WirelessBattery/status.json";
+    const std::string expectedPath = sb.localDir + "/hubbat/status.json";
     assert(StatusSnapshotPath() == Utf8ToWide(expectedPath));
 
     StatusDevice d1;
@@ -363,8 +363,8 @@ void TestStatusJson(const SandboxGuard& sb) {
     assert(json.find("\"asleep\": true") != std::string::npos);
     assert(json.find("\"live\": false") != std::string::npos);
 
-    // Ensure no temp files remain in WirelessBattery directory
-    DIR* dir = ::opendir((sb.localDir + "/WirelessBattery").c_str());
+    // Ensure no temp files remain in hubbat directory
+    DIR* dir = ::opendir((sb.localDir + "/hubbat").c_str());
     assert(dir != nullptr);
     struct dirent* ent = nullptr;
     while ((ent = ::readdir(dir)) != nullptr) {
@@ -410,18 +410,18 @@ void TestHotkeysMacos() {
         uint32_t sentinel = 0xCAFEBABE;
         assert(!hotkeys_macos::VkToMacKeyCode(vk, sentinel));
         assert(sentinel == 0xCAFEBABE);
-        assert(!hotkeys_macos::IsComboAvailable({ hotkeys::kWin | hotkeys::kCtrl, vk }));
+        assert(!hotkeys_macos::IsComboAvailable({ hotkeys::kCmd | hotkeys::kCtrl, vk }));
     }
     assert(hotkeys_macos::MacKeyCodeToVk(0xFFFF) == 0);
 
     // Modifier conversion & UI formatting
-    uint32_t mods = hotkeys_macos::ModsToCarbonMods(hotkeys::kWin | hotkeys::kCtrl | hotkeys::kAlt | hotkeys::kShift);
+    uint32_t mods = hotkeys_macos::ModsToCarbonMods(hotkeys::kCmd | hotkeys::kCtrl | hotkeys::kAlt | hotkeys::kShift);
     assert((mods & cmdKey) && (mods & controlKey) && (mods & optionKey) && (mods & shiftKey));
-    assert(hotkeys_macos::MacComboText({ hotkeys::kWin | hotkeys::kShift, 'M' }) == L"⇧⌘M");
+    assert(hotkeys_macos::MacComboText({ hotkeys::kCmd | hotkeys::kShift, 'M' }) == L"⇧⌘M");
 
     // Catalog & search
     assert(!hotkeys_macos::MacCatalog().empty());
-    assert(!hotkeys_macos::LookupMacCatalog({ hotkeys::kWin, ' ' }).empty());
+    assert(!hotkeys_macos::LookupMacCatalog({ hotkeys::kCmd, ' ' }).empty());
     assert(!hotkeys_macos::SearchMacCatalog(L"Spotlight").empty());
     hotkeys_macos::UnregisterAll();
 }

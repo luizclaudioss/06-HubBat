@@ -1,5 +1,5 @@
 #pragma once
-// Battery Intelligence Engine for BatteryHub
+// Battery Intelligence Engine for hubbat
 // Computes battery drain rates, full-charge runtime estimates, battery health tracking,
 // charging history tracking, and device battery consumption comparisons.
 #include "devices.h"

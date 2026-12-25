@@ -1,6 +1,6 @@
 #pragma once
 // Pure, portable time-to-full estimate from the readings seen during the current charge (one per poll).
-// No HID access, Windows dependencies, timers or disk writes. Like the time-to-empty estimate it is an
+// No HID access, platform dependencies, timers or disk writes. Like the time-to-empty estimate it is an
 // approximation from observed readings, not a device-reported value: the last few percent often charge
 // slower, so the UI shows it as "~40 min".
 #include <cstdint>

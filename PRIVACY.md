@@ -1,50 +1,31 @@
-# BatteryHub privacy policy
+# hubbat Privacy Policy
 
-*Last updated: December 1, 2026*
+*Last updated: December 24, 2026*
 
-BatteryHub shows the battery levels of your wireless devices on the Windows taskbar. It works on your PC
-and does not collect, track or sell any personal data. There are no ads, no analytics and no accounts.
+hubbat monitors the battery levels of your wireless devices on macOS. It runs locally on your Mac
+and does not collect, track, or sell personal data. There are no ads, analytics, user accounts,
+update checks, or outbound Internet requests.
 
-## What stays on your PC
+## What stays on your Mac
 
-Everything BatteryHub reads stays on your computer and is never sent anywhere on its own:
+Everything hubbat reads stays on your Mac and is never sent anywhere:
 
-- the battery levels, names and IDs of your devices;
-- your settings, device names you give and battery history (stored in your Windows user profile);
-- what is playing in Now Playing and your app volumes (read from Windows, only shown in the app).
+- battery levels, names, and IDs of your connected devices (including paired Apple Watch battery readings sent from your iPhone);
+- your preferences, custom device names, keyboard shortcuts, Apple Watch Companion Sync pairing token/state (`watch_state.tsv`), and battery history (stored under `~/Library/Application Support/hubbat`);
+- audio device mute/volume states and active media player status (read locally via CoreAudio and AppKit).
 
-## What is sent, and only when you choose to
+## Apple Watch Companion Sync (Local Network Only)
 
-BatteryHub only sends data when you fill in and send one of these forms yourself:
+When you opt in to **Apple Watch Companion Sync**:
 
-- **Request support for a device**: the device model and type you enter, your notes, your name if you
-  give one (optional, kept private and never shown), the device's USB IDs and HID interfaces, the
-  BatteryHub version and the Windows build number.
-- **Report a bug**: what happened, the steps you enter, the device you pick, and, if the
-  "Include diagnostic info" box is ticked, the BatteryHub version, Windows build and the list of your
-  devices with their battery levels.
+- hubbat runs a local HTTP/1.1 receiver on your Mac (default port `49321`) and advertises `_hubbat._tcp` on your local network via Bonjour when LAN access is enabled.
+- All incoming Watch updates are authenticated with a per-Mac random 128-bit pairing token generated locally using macOS `SecRandomCopyBytes`.
+- Readings flow directly from your iPhone to your Mac on your local network (or loopback only if LAN access is unchecked) and are never routed through external servers or cloud relays.
 
-The form shows what will be sent before you send it. It goes over HTTPS to `krisgfx.com` and is only used
-to add device support and fix bugs. It is not shared with anyone or sold. As with any web request, the
-server receives your IP address to send the reply; BatteryHub does not add it to your request.
+## Diagnostics
 
-## Updates
-
-The Microsoft Store version is updated by the Store and makes no update checks itself. The version from
-the website checks for new releases once a day, which only downloads the list of releases; you can turn
-this off in the menu.
-
-## Links
-
-Menu items such as the releases page or the source code open in your web browser. Those websites have
-their own privacy policies.
+The **Device diagnostics** and **Copy diagnostic report** windows only generate local text that you can copy to your clipboard. hubbat never uploads diagnostics to any server or website.
 
 ## Children
 
-BatteryHub is not directed at children and does not knowingly collect information from anyone.
-
-## Changes and contact
-
-If this policy changes, the new version is published here with a new date. Questions or requests to delete
-something you sent: open an issue at
-<https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/issues>.
+hubbat is not directed at children and does not knowingly collect information from anyone.

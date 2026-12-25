@@ -1,4 +1,4 @@
-// Valve Steam Controller battery input reports. Layout reference: Linux hid-steam.
+// Valve Steam Controller battery input reports. Layout reference: host hid-steam.
 #include "drivers.h"
 
 namespace {
@@ -20,7 +20,7 @@ bool ReadSteamBattery(HidDev& dev, bool legacy, bool puck, DeviceStatus& status)
     bool receivedInput = false;
     const ULONGLONG deadline = GetTickCount64() + 5000;
     while (GetTickCount64() < deadline) {
-        // Windows pads numbered input reports to the collection's maximum size.
+        // the host pads numbered input reports to the collection's maximum size.
         const int size = dev.Read(report, puck && !receivedInput ? 250 : 100);
         if (size < 0 && puck && !receivedInput) return false;
         if (size > 0) receivedInput = true;

@@ -65,6 +65,7 @@ int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
     replies.erase(replies.begin());
     return (int)out.size();
 }
+std::wstring HidProduct(const HidColl&) { return {}; }
 std::wstring Hex4(USHORT v) {
     wchar_t text[8];
     swprintf(text, 8, L"%04X", v);

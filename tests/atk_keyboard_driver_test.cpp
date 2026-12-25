@@ -45,7 +45,7 @@ void HidDev::Flush() { pending.clear(); }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     assert(data.size() >= 4 && data.size() <= c_.outLen());
     auto report = data;
-    report.resize(c_.outLen(), 0);  // Win32 Write pads the caller's buffer.
+    report.resize(c_.outLen(), 0);  // platform Write pads the caller's buffer.
     assert(report[0] == 4 && report[3] == 0x1A);
     assert(std::all_of(report.begin() + 5, report.end(), [](BYTE b) { return b == 0; }));
     if (c_.vid == 0x320F) {

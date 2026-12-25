@@ -2,7 +2,7 @@
 // and ASTRO A20 X (046D:0B35) headsets over their 2.4 GHz receivers.
 //
 // Not HID++ on FF43: Logitech's "Centurion" transport on the vendor collection FFA0:0001, 64-byte
-// output / input report 51 (G522, G325 and A20 X: prefix 50 23). Protocol as documented by HeadsetControl
+// output / input report 51 (G522, G325 and A20 X: prefix 50 23). Protocol as documented by reference protocol
 // (GPL-3.0, lib/devices/logitech_gpro_x2_lightspeed.hpp, logitech_g522_lightspeed.hpp,
 // logitech_astro_a20x.hpp and protocols/logitech_centurion_protocol.hpp), Solaar (its PRO X 2 device dump),
 // HaloBattery (MIT, providers/logitech_centurion.py, confirmed on hardware in its issue #103).
@@ -21,7 +21,7 @@
 // in millivolts (verified on hardware: 0E 5A = 3674 mV -> 0E 59 = 3673 mV while discharging at 10 %).
 // When discharging, interpolating that live millivolt reading gives 1 % resolution; while charging or
 // full (where terminal voltage rises with charge current), function 0's percentage is kept. PRO X 2
-// firmware without 0104 gets HeadsetControl's fixed request 51 08 00 03 1A 00 03 00 04 0A instead
+// firmware without 0104 gets reference protocol's fixed request 51 08 00 03 1A 00 03 00 04 0A instead
 // (never sent to the G522 / G325 / A20 X). Only these reads are sent; no setting is changed.
 #include "drivers.h"
 

@@ -106,7 +106,7 @@ BYTE NextHsSeq() {
 
 std::vector<BYTE> HsQueryFrame(BYTE cmd, BYTE seq) {
     std::vector<BYTE> b(64, 0);
-    b[0] = 0x02; // report ID, excluded from WebHID payload, included in Win32 Write
+    b[0] = 0x02; // report ID, excluded from WebHID payload, included in platform Write
     b[2] = seq;
     b[6] = 0x04; // GET request length
     b[9] = 0x80; // route from RF dongle to headset
@@ -117,7 +117,7 @@ std::vector<BYTE> HsQueryFrame(BYTE cmd, BYTE seq) {
     return b;
 }
 
-// The Win32 HID layer returns the report ID in r[0] for numbered reports.
+// The platform HID layer returns the report ID in r[0] for numbered reports.
 // WebHID's payload offsets are therefore shifted by one here.
 bool ParseHsReply(const std::vector<BYTE>& r, BYTE cmd, BYTE seq, int& value, bool chroma = false) {
     if (r.size() < 64 || r[0] != 0x02 || r[2] != seq || r[10] != cmd || r[12] < 1) return false;

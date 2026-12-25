@@ -1,7 +1,7 @@
 # HyperX Pulsefire Haste 2 Wireless battery protocol
 
 Read by `HasteWireless` in `src/drivers/hyperx.cpp`. The queries come from
-[ngenuity-linux-cli](https://github.com/PMarinov1994/ngenuity-linux-cli) and are the same NGENUITY uses.
+[ngenuity-cli](https://github.com/PMarinov1994/ngenuity-linux-cli) and are the same NGENUITY uses.
 
 Verified on hardware:
 

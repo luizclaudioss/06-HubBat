@@ -14,7 +14,7 @@
 // While charging the level never goes down, and it rises no faster than a battery charges (kMaxRisePerMin), so
 // the jump in voltage when the cable goes in and the noise of single readings do not show. For a short time after
 // unplugging, while the voltage settles, the reading is not allowed above the last value shown while charging.
-// Plain C++ so it can be tested without Windows.
+// Plain C++ so it can be tested without hardware.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

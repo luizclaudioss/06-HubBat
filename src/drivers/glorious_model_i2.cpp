@@ -2,7 +2,7 @@
 //
 // The receiver broadcasts the level every 20-40 s as input report 6 on the vendor collection
 // FF00:FF00 (interface 1). It answers no query, so this driver only listens: one read-only handle
-// stays open per receiver between polls, and Windows queues the frames meanwhile.
+// stays open per receiver between polls, and the host queues the frames meanwhile.
 //
 // The cable (093A:821A) sends nothing; when it is present the mouse is on its cable and shown as
 // charging, keeping the last level the receiver reported.

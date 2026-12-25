@@ -1,7 +1,7 @@
 #pragma once
-// The pure part of per-app volume control (app_volume.cpp): grouping Core Audio sessions into one entry per
-// app, matching a Now Playing source (its AppUserModelID) to an app's sessions, slider value <-> volume
-// scalar, and the saved per-app volumes. No Windows calls, so tests/app_volume_test.cpp can run it anywhere.
+// The pure part of per-app volume control: grouping audio sessions into one entry per app,
+// matching a Now Playing source to an app's sessions, slider value <-> volume scalar, and the saved
+// per-app volumes. Pure C++ so tests/app_volume_test.cpp can run without hardware.
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
@@ -12,7 +12,7 @@
 namespace app_volume {
 
 // ---- slider value <-> volume scalar -------------------------------------------------------------
-// Like Windows' Volume Mixer: the slider is linear in the session's volume scalar (0.0 .. 1.0), shown 0..100.
+// Linear in the session's volume scalar (0.0 .. 1.0), shown 0..100.
 
 inline int ToPercent(float scalar) {
     if (!(scalar > 0)) return 0;  // also NaN
@@ -24,7 +24,7 @@ inline float ToScalar(int percent) {
     return (float)std::min(100, std::max(0, percent)) / 100.0f;
 }
 
-// Mouse wheel: 2 per notch (like the Windows volume flyout). Touchpads send smaller deltas; they add up in
+// Scroll wheel: 2 per notch. Touchpads send smaller deltas; they add up in
 // `remainder` until they make a step. Returns the new percent, 0..100.
 inline int ApplyWheel(int percent, int delta, int& remainder, int perNotch = 2) {
     remainder += delta;
@@ -253,7 +253,7 @@ inline int MatchMedia(const std::wstring& aumid, const std::wstring& appName, co
 // volume; saved as REG_MULTI_SZ lines "name<TAB>percent".
 
 inline std::wstring RememberKey(const App& a) {
-    if (a.system) return L"";  // Windows keeps the system sounds level itself
+    if (a.system) return L"";  // system sounds level is managed by the OS
     return a.exeBase;
 }
 

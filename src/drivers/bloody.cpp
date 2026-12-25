@@ -14,7 +14,7 @@
 namespace {
 
 bool IsCmdColl(const HidColl& c) {
-    // Windows HIDP_CAPS counts a leading 0x00 report ID byte (65); Linux hidraw omits it (64).
+    // the host HIDP_CAPS counts a leading 0x00 report ID byte (65); host raw HID omits it (64).
     return c.page() == Bloody::kCmdPage && c.usage() == Bloody::kCmdUsage &&
            c.featLen() == Bloody::kCmdFeatLen &&
            (c.inLen() == Bloody::kCmdInLen || c.inLen() == Bloody::kCmdInLen - 1);

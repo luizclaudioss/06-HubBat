@@ -1,37 +1,22 @@
 #include "status_json.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include "platform_compat.h"
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
-#include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
-
-#include <cstdio>
 
 namespace {
 
 std::string Utf8(const std::wstring& text) {
-#ifdef _WIN32
-    if (text.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string out((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), out.data(), n, nullptr, nullptr);
-    return out;
-#else
     return WideToUtf8(text);
-#endif
 }
 
-#ifndef _WIN32
 void EnsureDirRecursive(const std::string& dir) {
     if (dir.empty()) return;
     std::string cur;
@@ -57,7 +42,6 @@ std::string TrimTrailingSlash(std::string s) {
     while (s.size() > 1 && s.back() == '/') s.pop_back();
     return s;
 }
-#endif
 
 std::string Quoted(const std::string& utf8) {
     std::string out;
@@ -97,6 +81,7 @@ const char* KindId(DeviceKind kind) {
         case DeviceKind::Keyboard: return "keyboard";
         case DeviceKind::Gamepad:  return "gamepad";
         case DeviceKind::Phone:    return "phone";
+        case DeviceKind::Watch:    return "watch";
         default:                   return "other";
     }
 }
@@ -113,7 +98,7 @@ std::string BuildStatusJson(const std::vector<StatusDevice>& devices, const std:
     out += "  \"devices\": [";
     for (size_t i = 0; i < devices.size(); i++) {
         const StatusDevice& d = devices[i];
-        int shown = d.percent >= 0 ? d.percent : d.lastPct;  // what the widget shows: live or last known
+        int shown = d.percent >= 0 ? d.percent : d.lastPct;
         out += i ? ",\n    {" : "\n    {";
         out += "\"key\": " + JsonQuote(d.key);
         out += ", \"name\": " + JsonQuote(d.name);
@@ -136,14 +121,6 @@ std::string BuildStatusJson(const std::vector<StatusDevice>& devices, const std:
 }
 
 std::string IsoTimestampNow() {
-#ifdef _WIN32
-    SYSTEMTIME t;
-    GetSystemTime(&t);  // UTC
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%04u-%02u-%02uT%02u:%02u:%02uZ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-                  t.wSecond);
-    return buf;
-#else
     std::time_t now = std::time(nullptr);
     std::tm tmUtc{};
     gmtime_r(&now, &tmUtc);
@@ -151,74 +128,25 @@ std::string IsoTimestampNow() {
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ", tmUtc.tm_year + 1900, tmUtc.tm_mon + 1,
                   tmUtc.tm_mday, tmUtc.tm_hour, tmUtc.tm_min, tmUtc.tm_sec);
     return buf;
-#endif
 }
 
 std::wstring StatusSnapshotPath() {
-#ifdef _WIN32
-    wchar_t dir[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (!n || n >= MAX_PATH) {
-        wchar_t tmp[MAX_PATH] = {};
-        DWORD m = GetTempPathW(MAX_PATH, tmp);
-        if (!m || m >= MAX_PATH) return L"WirelessBattery-status.json";  // no usable folder: current directory
-        return std::wstring(tmp) + L"WirelessBattery\\status.json";
-    }
-    return std::wstring(dir) + L"\\WirelessBattery\\status.json";
-#else
-    const char* localAppData = std::getenv("LOCALAPPDATA");
-    if (localAppData && *localAppData) {
-        std::string base = TrimTrailingSlash(localAppData);
-        if (base == "/") return Utf8ToWide("/WirelessBattery/status.json");
-        return Utf8ToWide(base + "/WirelessBattery/status.json");
-    }
-#ifdef __APPLE__
-    const char* home = std::getenv("HOME");
-    if (home && *home) {
-        std::string base = TrimTrailingSlash(home);
-        if (base == "/") return Utf8ToWide("/Library/Application Support/WirelessBattery/status.json");
-        return Utf8ToWide(base + "/Library/Application Support/WirelessBattery/status.json");
-    }
-#else
-    const char* xdg = std::getenv("XDG_DATA_HOME");
-    if (xdg && *xdg) {
-        std::string base = TrimTrailingSlash(xdg);
-        return Utf8ToWide(base + "/WirelessBattery/status.json");
+    const char* dataDir = std::getenv("HUBBAT_DATA_DIR");
+    if (dataDir && *dataDir) {
+        std::string base = TrimTrailingSlash(dataDir);
+        if (base == "/") return Utf8ToWide("/hubbat/status.json");
+        return Utf8ToWide(base + "/hubbat/status.json");
     }
     const char* home = std::getenv("HOME");
     if (home && *home) {
         std::string base = TrimTrailingSlash(home);
-        return Utf8ToWide(base + "/.local/share/WirelessBattery/status.json");
+        if (base == "/") return Utf8ToWide("/Library/Application Support/hubbat/status.json");
+        return Utf8ToWide(base + "/Library/Application Support/hubbat/status.json");
     }
-#endif
-    return Utf8ToWide("/tmp/WirelessBattery/status.json");
-#endif
+    return Utf8ToWide("/tmp/hubbat/status.json");
 }
 
 bool WriteStatusSnapshot(const std::vector<StatusDevice>& devices, const std::string& source, int lowThreshold) {
-#ifdef _WIN32
-    std::wstring path = StatusSnapshotPath();
-    size_t slash = path.find_last_of(L'\\');
-    if (slash == std::wstring::npos || slash == 0) return false;
-    CreateDirectoryW(path.substr(0, slash).c_str(), nullptr);  // ERROR_ALREADY_EXISTS is fine
-
-    std::string json = BuildStatusJson(devices, source, lowThreshold, IsoTimestampNow());
-    std::wstring tmp = path + L".tmp";
-    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    bool ok = WriteFile(f, json.data(), (DWORD)json.size(), &written, nullptr) != 0 && written == json.size();
-    CloseHandle(f);
-    if (!ok) {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
-#else
     std::string path = WideToUtf8(StatusSnapshotPath());
     size_t slash = path.find_last_of('/');
     if (slash == std::string::npos || slash == 0) return false;
@@ -251,14 +179,9 @@ bool WriteStatusSnapshot(const std::vector<StatusDevice>& devices, const std::st
         return false;
     }
     return true;
-#endif
 }
 
 bool DeleteStatusSnapshot() {
-#ifdef _WIN32
-    return DeleteFileW(StatusSnapshotPath().c_str()) != 0 || GetLastError() == ERROR_FILE_NOT_FOUND;
-#else
     std::string path = WideToUtf8(StatusSnapshotPath());
     return ::unlink(path.c_str()) == 0 || errno == ENOENT;
-#endif
 }

@@ -34,6 +34,7 @@ int main() {
         {L"jbl:demo",          70, RuntimeState::Ready,        L"~5d"},
         {L"steam:demo",        50, RuntimeState::Charging,     L""},
         {L"bt:demo-plain",    100, RuntimeState::Charging,     L""},
+        {L"watch:demo",        76, RuntimeState::Ready,        L"~2d"},
     };
 
     for (const auto& expected : cases) {

@@ -1,6 +1,6 @@
 // Plantronics / Poly headsets (Voyager 8200 UC) behind the BT600 USB Bluetooth adapter (047F:02EE / 02F7).
 // Ported from HaloBattery (github.com/HeyOkay/HaloBattery, providers/plantronics.py, MIT; confirmed there on
-// hardware), itself from HeadsetControl's plantronics_bt600.hpp.
+// hardware), itself from reference protocol's plantronics_bt600.hpp.
 // Report 07 on the vendor collection FFA2:0003, 64 bytes, zero-padded:
 //   07 01 01 10 <len> <addr> 00 00 <op> <grp> <item> <value...>
 //   addr 00 = the adapter, 20 = the headset; replies carry 00 (adapter) / 02 (headset).

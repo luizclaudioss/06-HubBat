@@ -9,7 +9,7 @@
 // Pulsefire Dart (0951:16E1, read on hardware) follows the reverse-engineering notes in
 // github.com/santeri3700/hyperx_pulsefire_dart_reverse_engineering (CC0), also implemented in
 // github.com/radoslavchobanov/PlasmaNGenuity (MIT), see PulsefireDart;
-// the others follow github.com/Sapd/HeadsetControl.
+// the others follow github.com/Sapd/reference protocol.
 #include "drivers.h"
 #include "hyperx_stinger2_gate.h"
 
@@ -169,7 +169,7 @@ bool HasteOriginal(const HidColl& c, DeviceStatus& s) {
 
 // Pulsefire Haste 2 (Core) Wireless: NGENUITY's read-only battery query, the same 52 01 / 50 02 pair as
 // Cloud Alpha 2, on the dongle's vendor collection (interface 2). 64-byte reports.
-// From github.com/PMarinov1994/ngenuity-linux-cli (Haste 2 Wireless). Verified on a Core Wireless (03F0:0AB5), on
+// From github.com/PMarinov1994/ngenuity-cli (Haste 2 Wireless). Verified on a Core Wireless (03F0:0AB5), on
 // a Haste 2 Wireless (03F0:0F98, MI_02 FF00:0001, 64-byte reports; level matched NGENUITY, PR #312 by uzumakiprime)
 // and on a Haste 2 Mini (03F0:0DA0, level matches NGENUITY). 03F0:0D97 is the Haste 2 Wireless on its USB cable
 // (issue #376, read on hardware by the reporter): same queries, the mouse is always linked. Protocol notes:
@@ -244,7 +244,7 @@ bool HasteWireless(const HidColl& c, DeviceStatus& s) {
 // 05 is not a level (reading it as one showed 5%), so only the 00 00 03 layout gives a level; any other heartbeat
 // reply lists the mouse as asleep with an unknown level, and the tray keeps the last reading.
 // Source: community reverse engineering from NGENUITY captures (see the credits at the top of the file). Read on a
-// real 16E1 dongle on Windows: the collection is MI_02 FF00:0001 with 65-byte input/output/feature reports, and
+// real 16E1 dongle on the host: the collection is MI_02 FF00:0001 with 65-byte input/output/feature reports, and
 // the documented reply gave 69%, the level NGENUITY showed at the same time; charging not yet observed. The cable
 // variant (0951:16E2, FF13) is not handled. Protocol notes: docs/hyperx_pulsefire_dart.md.
 bool PulsefireDart(const HidColl& c, DeviceStatus& s) {
@@ -457,7 +457,7 @@ const Model kModels[] = {
     // Cloud II Core Wireless: same 66 <cmd> protocol as Cloud III Wireless, 64-byte reports (HyperHeadset).
     // 0795: the same headset's second id (as listed by HyperHeadset and HaloBattery).
     { 0x03F0, { 0x069F, 0x0995, 0x0795 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 62 && c.inLen() >= 62; }, Cloud3 },
-    // Cloud III S: report 0C lives on the 64/64-byte collection, which Windows lists under usage page 01C0
+    // Cloud III S: report 0C lives on the 64/64-byte collection, which the host lists under usage page 01C0
     // (not a vendor page). The FF13 (62-byte) and FFC0 (32-byte) collections don't carry it.
     // Cloud Stinger 3 Wireless (03C6) answers the same exchange (confirmed on the headset by a user).
     { 0x03F0, { 0x06BE, 0x02CC, 0x03C6 }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
@@ -478,10 +478,10 @@ const Model kModels[] = {
     }, HasteOriginal },
     // Pulsefire Haste 2 Wireless dongle (0F98) and cable (0D97, listed first so the cable wins when both are
     // present), Haste 2 Core Wireless (0AB5) and Haste 2 Mini (0DA0) dongles; all read on hardware.
-    // Pulsefire Saga Pro (06BF): the same NGENUITY "universal" 50 02 read (ngenuity-linux-cli's device table;
+    // Pulsefire Saga Pro (06BF): the same NGENUITY "universal" 50 02 read (ngenuity-cli's device table;
     // tested on hardware by a user).
     { 0x03F0, { 0x0AB5, kHaste2Cable, kHaste2Dongle, 0x0DA0, 0x06BF }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
-    // Pulsefire Dart dongle (Kingston): vendor collection FF00:0001 on MI_02, 65-byte reports on Windows.
+    // Pulsefire Dart dongle (Kingston): vendor collection FF00:0001 on MI_02, 65-byte reports on the host.
     { 0x0951, { 0x16E1 }, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.outLen() >= 2 && c.inLen() >= 6;
     }, PulsefireDart },

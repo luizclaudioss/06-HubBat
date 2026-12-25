@@ -67,7 +67,7 @@ std::vector<BYTE> Request(size_t len) {
     return req;
 }
 
-// r[0] is the report id on Windows; the A1 marker follows. Returns true for a battery reply.
+// r[0] is the report id on the host; the A1 marker follows. Returns true for a battery reply.
 bool Parse(const std::vector<BYTE>& r, int& level, bool& charging) {
     if (r.size() < 9) return false;
     if (r[0] != kOk && r[1] != kOk) return false;

@@ -52,15 +52,14 @@ PollContext Poll(const HidColl& c, std::vector<std::vector<BYTE>> queued) {
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     writes.push_back(data);
     return true;
@@ -96,7 +95,7 @@ int main() {
     assert(ctx.out[0].percent == 73 && !ctx.out[0].charging && ctx.out[0].connected);
     assert(ctx.IsClaimed(0x0951, 0x16E1));
 
-    // The collection exactly as a real 16E1 dongle lists it on Windows: MI_02, FF00:0001, 65-byte reports.
+    // The collection exactly as a real 16E1 dongle lists it on the host: MI_02, FF00:0001, 65-byte reports.
     auto real = Collection(0xFF00, 65, 65);
     real.iface = 2;
     real.caps.FeatureReportByteLength = 65;

@@ -1,5 +1,5 @@
 #pragma once
-// Native AppKit / CoreGraphics UI components and Retina status bar rendering for BatteryHub.app.
+// Native AppKit / CoreGraphics UI components and Retina status bar rendering for hubbat.app.
 // Header hygiene: includes only portable shared headers, macOS headers, and standard C++ headers.
 
 #include "../brands.h"
@@ -138,10 +138,15 @@ bool PromptCustomOffset(int currentValue,
                         const std::wstring& prompt,
                         int& outValue);
 
-// ---- Request Device Support & Report a Bug Windows ----------------------------------------------
+// ---- Request Device Support & Report a Bug the host ----------------------------------------------
 void ShowRequestSupportWindow();
 void ShowReportBugWindow(const std::vector<DeviceStatus>& devices,
                          const std::vector<std::wstring>& unsupportedNames);
+
+// ---- Apple Watch Companion Sync Setup & Status Window -------------------------------------------
+void ShowWatchSetupWindow(bool demo, std::function<void()> onConfigChanged = nullptr);
+void RefreshWatchSetupWindowIfOpen();
+void CloseWatchSetupWindow();
 
 // ---- Cleanup ------------------------------------------------------------------------------------
 void CloseAllWindows();

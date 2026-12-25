@@ -9,18 +9,12 @@
 //   Buds:     reply payload [status][percent] for the left bud, right bud, then case; percent FF =
 //             bud is in the case. With both buds in the case the dongle does not respond. No
 //             charging flag.
-// Protocol from github.com/Sapd/HeadsetControl (sony_inzone_protocol.hpp, sony_inzone_buds.hpp)
+// Protocol from github.com/Sapd/reference protocol (sony_inzone_protocol.hpp, sony_inzone_buds.hpp)
 // and INZONE Hub 1.0.20 (serial transport of the first-generation dongle).
 // Buds reply layout and left-first order from github.com/kinako19/inzone-buds-battery-tray and
 // github.com/takamachi66/inzone-buds-battery-tray (docs/protocol*.md).
 #include "drivers.h"
 #include "sony_inzone_protocol.h"
-
-#ifdef _WIN32
-#include <setupapi.h>
-#include <initguid.h>
-#include <devguid.h>
-#endif
 
 #include <algorithm>
 #include <cwctype>
@@ -87,91 +81,11 @@ void SetHeadsetBattery(DeviceStatus& s, const std::vector<BYTE>& p) {
     s.charging = p[0] != 0;
 }
 
-#ifdef _WIN32
-// COM port names of the first-generation H9 / H7 dongle (054C:0E53, interface 06).
-std::vector<std::wstring> FindSerialDongles() {
-    std::vector<std::wstring> out;
-    HDEVINFO di = SetupDiGetClassDevsW(&GUID_DEVCLASS_PORTS, nullptr, nullptr, DIGCF_PRESENT);
-    if (di == INVALID_HANDLE_VALUE) return out;
-    SP_DEVINFO_DATA dd{ sizeof(dd) };
-    for (DWORD i = 0; SetupDiEnumDeviceInfo(di, i, &dd); i++) {
-        wchar_t inst[512];
-        if (!SetupDiGetDeviceInstanceIdW(di, &dd, inst, 512, nullptr)) continue;
-        std::wstring id = inst;
-        for (auto& ch : id) ch = towupper(ch);
-        if (id.find(L"VID_054C&PID_0E53") == std::wstring::npos) continue;
-        HKEY k = SetupDiOpenDevRegKey(di, &dd, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
-        if (k == INVALID_HANDLE_VALUE) continue;
-        wchar_t name[32] = {};
-        DWORD sz = sizeof(name) - sizeof(wchar_t), type = 0;
-        if (RegQueryValueExW(k, L"PortName", nullptr, &type, (BYTE*)name, &sz) == ERROR_SUCCESS && type == REG_SZ)
-            out.push_back(name);
-        RegCloseKey(k);
-    }
-    SetupDiDestroyDeviceInfoList(di);
-    return out;
-}
-
-// Battery GET over the serial port. False when the port is in use (INZONE Hub open), or nothing
-// answered.
-bool GetSerialBattery(const std::wstring& port, std::vector<BYTE>& payload) {
-    HANDLE h = CreateFileW((L"\\\\.\\" + port).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    bool ok = false;
-    DCB dcb{};
-    dcb.DCBlength = sizeof(dcb);
-    COMMTIMEOUTS to{};
-    to.ReadIntervalTimeout = MAXDWORD;  // with the multiplier below: return as soon as bytes arrive
-    to.ReadTotalTimeoutMultiplier = MAXDWORD;
-    to.ReadTotalTimeoutConstant = 300;
-    to.WriteTotalTimeoutConstant = 1000;
-    if (GetCommState(h, &dcb)) {
-        dcb.BaudRate = 460800;
-        dcb.ByteSize = 8;
-        dcb.Parity = NOPARITY;
-        dcb.StopBits = ONESTOPBIT;
-        dcb.fBinary = TRUE;
-        dcb.fOutxCtsFlow = dcb.fOutxDsrFlow = FALSE;
-        dcb.fDtrControl = DTR_CONTROL_ENABLE;
-        dcb.fRtsControl = RTS_CONTROL_ENABLE;
-        dcb.fOutX = dcb.fInX = FALSE;
-        ok = SetCommState(h, &dcb) && SetCommTimeouts(h, &to);
-    }
-    USHORT tid = NextTid();
-    if (ok) {
-        PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR);
-        std::vector<BYTE> req = SonyHci::BatteryGet(tid);
-        DWORD n = 0;
-        ok = WriteFile(h, req.data(), (DWORD)req.size(), &n, nullptr) && n == req.size();
-    }
-    bool found = false;
-    std::vector<BYTE> buf;
-    ULONGLONG end = GetTickCount64() + 1500;
-    while (ok && !found && (LONGLONG)end - (LONGLONG)GetTickCount64() > 0) {
-        BYTE chunk[256];
-        DWORD n = 0;
-        if (!ReadFile(h, chunk, sizeof(chunk), &n, nullptr)) break;
-        buf.insert(buf.end(), chunk, chunk + n);
-        Event e;
-        while (!found && SonyHci::NextSerialEvent(buf, e)) {
-            if (!IsBatteryReply(e, tid, 2)) continue;  // other notifications from the dongle
-            payload = std::move(e.payload);
-            found = true;
-        }
-    }
-    CloseHandle(h);
-    return found;
-}
-#endif
-
 }  // namespace
 
-#ifdef __APPLE__
 // Overridden by src/macos/serial_macos.mm in the macOS app; weak fallback keeps standalone
 // unit/protocol tests linking sony_inzone.cpp without serial_macos.mm clean.
 __attribute__((weak)) void PollSonyInzoneSerial(PollContext&) {}
-#endif
 
 void PollSonyInzone(PollContext& ctx) {
     // minPayload: headsets reply [charging][percent];
@@ -225,28 +139,8 @@ void PollSonyInzone(PollContext& ctx) {
         }
     }
 
-    // First-generation H9 / H7: same packets over the dongle's serial port. Both headsets share the
-    // dongle id and the windows device name ("INZONE H9 / INZONE H7"), so the name covers both.
-#ifdef _WIN32
-    if (!ctx.IsClaimed(0x054C, 0x0E53)) {
-        for (const std::wstring& port : FindSerialDongles()) {
-            std::vector<BYTE> p;
-            if (!GetSerialBattery(port, p)) continue;  // INZONE Hub has the port, or no answer
-            DeviceStatus s;
-            s.key = L"inzone:0E53";
-            s.name = L"Sony INZONE H9 / H7";
-            s.kind = DeviceKind::Headset;
-            s.via = L"2.4 GHz receiver";
-            SetHeadsetBattery(s, p);
-            // While INZONE Hub holds the port nothing is reported; keep the last level (dimmed) meanwhile.
-            s.graceSec = 3600;
-            ctx.Add(s, 0x054C, 0x0E53);
-            break;
-        }
-    }
-#elif defined(__APPLE__)
+    // First-generation H9 / H7: same packets over the dongle's USB serial port (src/macos/serial_macos.mm).
     if (!ctx.IsClaimed(0x054C, 0x0E53)) {
         PollSonyInzoneSerial(ctx);
     }
-#endif
 }

@@ -1,7 +1,7 @@
 #pragma once
 // Pure (I/O-free) parts of the Logitech G435 protocol on the newer 046D:0ADF LIGHTSPEED dongle:
 // CRC-16 framing of the 64-byte vendor reports, "PA" commands and the GET_BATTERY reply.
-// Kept independent of Win32 so the framing and the parser can be tested without the headset.
+// Kept independent of platform so the framing and the parser can be tested without the headset.
 // Protocol: github.com/portyporty/g435-battery-percentage (MIT), also used by
 // github.com/deddroid/logitech-g435-battery.
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 // Native macOS storage, preferences, i18n, battery history, and device icon image services.
-// Header hygiene: includes only portable shared headers and standard C++ headers (no Win32 headers).
+// Header hygiene: includes only portable shared headers and standard C++ headers.
 
 #include "../device_prefs.h"
 #include "../history_model.h"
@@ -21,7 +21,7 @@ bool DeleteStatusSnapshot();
 
 namespace macos_prefs {
 
-// Resolves $LOCALAPPDATA/WirelessBattery -> $HOME/Library/Application Support/WirelessBattery -> /tmp/WirelessBattery.
+// Resolves $HUBBAT_DATA_DIR/hubbat -> $HOME/Library/Application Support/hubbat -> /tmp/hubbat.
 std::wstring AppSupportDir();
 std::wstring PrefsPath();
 
@@ -52,6 +52,15 @@ struct ChargeRecord {
 ChargeRecord GetChargeRecord(const std::wstring& deviceKey);
 void SetChargeRecord(const std::wstring& deviceKey, const ChargeRecord& rec);
 void RemoveChargeRecord(const std::wstring& deviceKey);
+
+// Defers plist writes until the outermost ScopedBatch exits (and only writes if a value changed).
+class ScopedBatch {
+public:
+    ScopedBatch();
+    ~ScopedBatch();
+    ScopedBatch(const ScopedBatch&) = delete;
+    ScopedBatch& operator=(const ScopedBatch&) = delete;
+};
 
 void Flush();
 void ResetForTests();

@@ -1,7 +1,7 @@
 // SteelSeries Arctis Nova Elite (base station 1038:2244), without SteelSeries GG. A different exchange from
 // the Nova 7 / Nova Pro family in steelseries.cpp, so it lives here and that driver stays as it is.
 // Ported from HaloBattery (github.com/HeyOkay/HaloBattery, providers/steelseries_elite.py, MIT; the level and
-// charging were confirmed there against SteelSeries GG on a real station), from elegos/Linux-Arctis-Manager
+// charging were confirmed there against SteelSeries GG on a real station), from elegos/host-Arctis-Manager
 // and loteran/Arctis-Sound-Manager (nova_elite.yaml, made from a USB capture of SteelSeries GG).
 //   request: 64-byte output report 01 B0 00 ... to an interface-3 vendor collection (FFC0 first)
 //   direct reply 01 B0: [6] headset level, [14] power (01 headset off, 02 on the cable), [15] charging (02)
@@ -78,7 +78,7 @@ void PollSteelSeriesElite(PollContext& ctx) {
 
 // SteelSeries Arctis Nova Pro Omni (base station 1038:2290; 2270 is listed with it): the same 01 B0 status block on
 // the FFC0:0001 collection, read differently: [6] headset level (99 = full), [14] 08 = headset linked, [15] 01 = off,
-// 02 = charging. From Linux-Arctis-Manager. Untested here.
+// 02 = charging. From host-Arctis-Manager. Untested here.
 void PollSteelSeriesOmni(PollContext& ctx) {
     for (USHORT pid : { (USHORT)0x2290, (USHORT)0x2270 }) {
         if (ctx.IsClaimed(kVid, pid)) continue;

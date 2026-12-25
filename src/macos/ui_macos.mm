@@ -1,8 +1,7 @@
-#ifdef __APPLE__
-
 #import "ui_macos.h"
 #import "audio_macos.h"
 #import "storage_macos.h"
+#import "watch_sync_macos.h"
 
 #include "../app_version.h"
 #include "../app_volume_model.h"
@@ -226,6 +225,34 @@ void DrawDeviceSilhouette(DeviceKind kind, bool bluetooth, NSRect rect, NSColor*
             [p setLineWidth:1.3];
             [p stroke];
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(ph) - 1.0, NSMinY(ph) + 1.5, 2.0, 2.0)] fill];
+            break;
+        }
+        case DeviceKind::Watch: {
+            // Top & bottom watch straps
+            CGFloat strapX = x + w * 0.31;
+            CGFloat strapW = w * 0.34;
+            NSBezierPath* topStrap = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(strapX, y + h * 0.76, strapW, h * 0.18)
+                                                                     xRadius:1.4
+                                                                     yRadius:1.4];
+            NSBezierPath* botStrap = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(strapX, y + h * 0.06, strapW, h * 0.18)
+                                                                     xRadius:1.4
+                                                                     yRadius:1.4];
+            [topStrap fill];
+            [botStrap fill];
+
+            // Rounded rectangular watch case
+            NSRect watchCase = NSMakeRect(x + w * 0.19, y + h * 0.22, w * 0.58, h * 0.56);
+            NSBezierPath* casePath = [NSBezierPath bezierPathWithRoundedRect:watchCase
+                                                                     xRadius:w * 0.14
+                                                                     yRadius:w * 0.14];
+            [casePath setLineWidth:1.35];
+            [casePath stroke];
+
+            // Side Digital Crown and side button
+            NSRect crown = NSMakeRect(NSMaxX(watchCase) + 0.3, y + h * 0.52, w * 0.11, h * 0.18);
+            [[NSBezierPath bezierPathWithRoundedRect:crown xRadius:1.0 yRadius:1.0] fill];
+            NSRect sideBtn = NSMakeRect(NSMaxX(watchCase) + 0.3, y + h * 0.32, w * 0.08, h * 0.13);
+            [[NSBezierPath bezierPathWithRoundedRect:sideBtn xRadius:0.8 yRadius:0.8] fill];
             break;
         }
         case DeviceKind::Speaker: {
@@ -952,7 +979,7 @@ static DashboardWindowController* g_dashboardController = nil;
         _filterKind = DeviceKind::Other;
         win.delegate = self;
         win.minSize = NSMakeSize(780, 560);
-        win.title = ToNS(T(L"BatteryHub Dashboard"));
+        win.title = ToNS(T(L"hubbat Dashboard"));
         [win center];
         [self buildUI];
     }
@@ -1214,6 +1241,7 @@ static DashboardWindowController* g_dashboardController = nil;
         ToNS(T(L"Keyboard")),
         ToNS(T(L"Gamepad")),
         ToNS(T(L"Phone")),
+        ToNS(T(L"Watch")),
     ]];
     _kindFilterPopup.target = self;
     _kindFilterPopup.action = @selector(filterKindChanged:);
@@ -1370,10 +1398,10 @@ static DashboardWindowController* g_dashboardController = nil;
         NSTextField* title = [NSTextField labelWithString:ToNS([self displayNameFor:d])];
         title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
         title.lineBreakMode = NSLineBreakByTruncatingTail;
-        title.frame = NSMakeRect(20, cardH - 32, cardW - 140, 20);
+        title.frame = NSMakeRect(20, cardH - 32, cardW - 190, 20);
         [card addSubview:title];
 
-        NSString* statusStr = !d.connected ? ToNS(T(L"Disconnected"))
+        NSString* statusStr = !d.connected ? (!d.note.empty() ? ToNS(T(d.note)) : ToNS(T(L"Disconnected")))
                             : (d.full || (d.charging && d.percent >= 100)) ? ToNS(T(L"Fully charged"))
                             : d.charging ? ToNS(T(L"Charging"))
                             : d.asleep ? ToNS(T(L"Sleeping"))
@@ -1382,21 +1410,46 @@ static DashboardWindowController* g_dashboardController = nil;
         NSTextField* badge = [NSTextField labelWithString:statusStr];
         badge.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
         badge.alignment = NSTextAlignmentRight;
+        badge.lineBreakMode = NSLineBreakByTruncatingTail;
         badge.textColor = !d.connected ? [NSColor secondaryLabelColor]
                         : d.charging ? [NSColor systemBlueColor]
                         : (d.percent >= 0 && d.percent <= 20) ? [NSColor systemRedColor]
                                                               : [NSColor systemGreenColor];
-        badge.frame = NSMakeRect(cardW - 125, cardH - 31, 112, 18);
+        badge.frame = NSMakeRect(cardW - 172, cardH - 31, 159, 18);
         [card addSubview:badge];
 
-        NSTextField* via = [NSTextField labelWithString:ToNS(T(d.via))];
+        NSString* viaStr = (!d.connected && !d.note.empty())
+            ? [NSString stringWithFormat:@"%@ · %@", ToNS(T(d.via)), ToNS(T(d.note))]
+            : ToNS(T(d.via));
+        NSTextField* via = [NSTextField labelWithString:viaStr];
         via.font = [NSFont systemFontOfSize:11];
+        via.lineBreakMode = NSLineBreakByTruncatingTail;
         via.textColor = [NSColor secondaryLabelColor];
         via.frame = NSMakeRect(20, cardH - 48, cardW - 36, 16);
         [card addSubview:via];
 
-        NSTextField* pctLbl = [NSTextField labelWithString:d.percent >= 0 ? [NSString stringWithFormat:@"%d%%", d.percent] : @"—"];
+        std::vector<battery_history::Sample> samples = _demo
+            ? battery_history::DemoSamples(d.key, now)
+            : battery_history::Query(d.key, now - 7 * 86400, now);
+
+        int displayPct = d.percent;
+        bool isLastKnown = false;
+        if (displayPct < 0 && d.showLastBatteryOffline) {
+            if (!samples.empty() && samples.back().percent >= 0) {
+                displayPct = samples.back().percent;
+                isLastKnown = true;
+            } else if (!_demo) {
+                auto older = battery_history::Query(d.key, now - battery_history::kRetentionSeconds, now);
+                if (!older.empty() && older.back().percent >= 0) {
+                    displayPct = older.back().percent;
+                    isLastKnown = true;
+                }
+            }
+        }
+
+        NSTextField* pctLbl = [NSTextField labelWithString:displayPct >= 0 ? [NSString stringWithFormat:@"%d%%", displayPct] : @"—"];
         pctLbl.font = [NSFont monospacedDigitSystemFontOfSize:24 weight:NSFontWeightBold];
+        if (isLastKnown) pctLbl.textColor = [NSColor secondaryLabelColor];
         pctLbl.frame = NSMakeRect(20, cardH - 86, 78, 30);
         [card addSubview:pctLbl];
 
@@ -1404,19 +1457,15 @@ static DashboardWindowController* g_dashboardController = nil;
         bar.indeterminate = NO;
         bar.minValue = 0;
         bar.maxValue = 100;
-        bar.doubleValue = std::max(0, d.percent);
+        bar.doubleValue = std::max(0, displayPct);
         [card addSubview:bar];
-
-        std::vector<battery_history::Sample> samples = _demo
-            ? battery_history::DemoSamples(d.key, now)
-            : battery_history::Query(d.key, now - 7 * 86400, now);
 
         DashboardSparklineView* spark = [[DashboardSparklineView alloc] initWithFrame:NSMakeRect(cardW - 110, cardH - 88, 95, 34)];
         spark.lineColor = d.charging ? [NSColor systemBlueColor] : [NSColor systemGreenColor];
         [spark setSamples:samples];
         [card addSubview:spark];
 
-        auto drain = battery_intelligence::CalculateDrainRate(d.key, [self displayNameFor:d], samples, d.percent, d.charging, now);
+        auto drain = battery_intelligence::CalculateDrainRate(d.key, [self displayNameFor:d], samples, displayPct, d.charging, now);
         std::wstring statsLine = drain.hasData
             ? TF(L"Drain: {rate} · Remaining: ~{hrs} h",
                  { { L"rate", drain.rateLabel }, { L"hrs", std::to_wstring((int)std::round(drain.hoursRemaining)) } })
@@ -1459,18 +1508,31 @@ static DashboardWindowController* g_dashboardController = nil;
     _selectedKey = d.key;
     _openHistoryBtn.enabled = YES;
 
-    _detailTitle.stringValue = ToNS([self displayNameFor:d]);
-    _detailSub.stringValue = [NSString stringWithFormat:@"%@  •  %@%@",
-                              ToNS(T(d.via)),
-                              d.connected ? ToNS(T(L"Connected")) : ToNS(T(L"Disconnected")),
-                              d.charging ? [NSString stringWithFormat:@"  •  %@", ToNS(T(L"Charging"))] : @""];
-    _detailPercent.stringValue = d.percent >= 0 ? [NSString stringWithFormat:@"%d%%", d.percent] : @"—";
-
     std::vector<battery_history::Sample> samples = _demo
         ? battery_history::DemoSamples(d.key, now)
         : battery_history::Query(d.key, now - 30 * 86400, now);
 
-    auto drain = battery_intelligence::CalculateDrainRate(d.key, [self displayNameFor:d], samples, d.percent, d.charging, now);
+    int displayPct = d.percent;
+    bool isLastKnown = false;
+    if (displayPct < 0 && d.showLastBatteryOffline && !samples.empty() && samples.back().percent >= 0) {
+        displayPct = samples.back().percent;
+        isLastKnown = true;
+    }
+
+    NSString* stateText = d.connected
+        ? ToNS(T(L"Connected"))
+        : (!d.note.empty() ? ToNS(T(d.note)) : ToNS(T(L"Disconnected")));
+
+    _detailTitle.stringValue = ToNS([self displayNameFor:d]);
+    _detailSub.stringValue = [NSString stringWithFormat:@"%@  •  %@%@",
+                              ToNS(T(d.via)),
+                              stateText,
+                              d.charging ? [NSString stringWithFormat:@"  •  %@", ToNS(T(L"Charging"))]
+                                         : (isLastKnown ? [NSString stringWithFormat:@"  •  %@", ToNS(TF(L"{percent}% (last known)", { { L"percent", std::to_wstring(displayPct) } }))] : @"")];
+    _detailPercent.stringValue = displayPct >= 0 ? [NSString stringWithFormat:@"%d%%", displayPct] : @"—";
+    _detailPercent.textColor = isLastKnown ? [NSColor secondaryLabelColor] : [NSColor labelColor];
+
+    auto drain = battery_intelligence::CalculateDrainRate(d.key, [self displayNameFor:d], samples, displayPct, d.charging, now);
     if (drain.hasData) {
         _drainValue.stringValue = ToNS(drain.rateLabel);
         _drainSummary.stringValue = ToNS(drain.summaryMessage);
@@ -1697,6 +1759,7 @@ static DashboardWindowController* g_dashboardController = nil;
         case 3: _filterKind = DeviceKind::Keyboard; break;
         case 4: _filterKind = DeviceKind::Gamepad; break;
         case 5: _filterKind = DeviceKind::Phone; break;
+        case 6: _filterKind = DeviceKind::Watch; break;
         default: _filterKind = DeviceKind::Other; break;
     }
     [self refreshComparison:(int64_t)std::time(nullptr)];
@@ -2246,7 +2309,7 @@ static VolumeMixerViewController* g_mixerVC = nil;
 }
 @end
 
-// ---- Request Support & Report Bug Windows -------------------------------------------------------
+// ---- Request Support & Report Bug the host -------------------------------------------------------
 
 namespace {
 
@@ -2297,30 +2360,6 @@ std::vector<SupportCandidate> GatherSupportCandidates() {
     return out;
 }
 
-std::string JsonQuoteStr(const std::wstring& w) {
-    std::string u = WideToUtf8(w);
-    std::string out = "\"";
-    for (unsigned char ch : u) {
-        switch (ch) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (ch < 0x20) {
-                    char esc[8];
-                    std::snprintf(esc, sizeof(esc), "\\u%04x", ch);
-                    out += esc;
-                } else {
-                    out += (char)ch;
-                }
-        }
-    }
-    out += "\"";
-    return out;
-}
-
 }  // namespace
 
 @interface ReportWindowController : NSWindowController <NSWindowDelegate, NSTextFieldDelegate>
@@ -2338,7 +2377,6 @@ static ReportWindowController* g_bugController = nil;
     NSTextField* _notesField;
     NSButton* _diagCheck;
     NSTextView* _previewText;
-    NSButton* _sendBtn;
     std::vector<SupportCandidate> _candidates;
     std::vector<DeviceStatus> _bugDevices;
     std::vector<std::wstring> _bugUnsupported;
@@ -2355,7 +2393,7 @@ static ReportWindowController* g_bugController = nil;
         _bugMode = NO;
         _candidates = GatherSupportCandidates();
         win.delegate = self;
-        win.title = ToNS(T(L"Request support for a device"));
+        win.title = ToNS(T(L"Device diagnostics"));
         [win center];
         [self buildSupportUI];
         [self refreshPreview];
@@ -2376,7 +2414,7 @@ static ReportWindowController* g_bugController = nil;
         _bugDevices = devices;
         _bugUnsupported = unsupported;
         win.delegate = self;
-        win.title = ToNS(T(L"Report a bug"));
+        win.title = ToNS(T(L"Copy diagnostic report"));
         [win center];
         [self buildBugUI];
         [self refreshPreview];
@@ -2429,7 +2467,7 @@ static ReportWindowController* g_bugController = nil;
     [root addSubview:_notesField];
     y -= 58;
 
-    addLabel(ToNS(T(L"Preview (what will be sent / copied):")), y);
+    addLabel(ToNS(T(L"Preview (what will be copied):")), y);
     NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 58, 520, y - 64)];
     scroll.hasVerticalScroller = YES;
     scroll.borderType = NSBezelBorder;
@@ -2444,16 +2482,11 @@ static ReportWindowController* g_bugController = nil;
     copyBtn.frame = NSMakeRect(20, 16, 110, 30);
     [root addSubview:copyBtn];
 
-    NSButton* ghBtn = [NSButton buttonWithTitle:ToNS(T(L"Open GitHub...")) target:self action:@selector(githubClicked:)];
-    ghBtn.bezelStyle = NSBezelStyleRounded;
-    ghBtn.frame = NSMakeRect(138, 16, 140, 30);
-    [root addSubview:ghBtn];
-
-    _sendBtn = [NSButton buttonWithTitle:ToNS(T(L"Send request")) target:self action:@selector(sendClicked:)];
-    _sendBtn.bezelStyle = NSBezelStyleRounded;
-    _sendBtn.keyEquivalent = @"\r";
-    _sendBtn.frame = NSMakeRect(410, 16, 130, 30);
-    [root addSubview:_sendBtn];
+    NSButton* closeBtn = [NSButton buttonWithTitle:ToNS(T(L"Close")) target:self action:@selector(closeClicked:)];
+    closeBtn.bezelStyle = NSBezelStyleRounded;
+    closeBtn.keyEquivalent = @"\033";
+    closeBtn.frame = NSMakeRect(430, 16, 110, 30);
+    [root addSubview:closeBtn];
 
     [self supportDeviceChanged:nil];
 }
@@ -2498,7 +2531,7 @@ static ReportWindowController* g_bugController = nil;
     [root addSubview:_diagCheck];
     y -= 36;
 
-    addLabel(ToNS(T(L"Preview (what will be sent / copied):")), y);
+    addLabel(ToNS(T(L"Preview (what will be copied):")), y);
     NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 58, 520, y - 64)];
     scroll.hasVerticalScroller = YES;
     scroll.borderType = NSBezelBorder;
@@ -2513,16 +2546,11 @@ static ReportWindowController* g_bugController = nil;
     copyBtn.frame = NSMakeRect(20, 16, 110, 30);
     [root addSubview:copyBtn];
 
-    NSButton* ghBtn = [NSButton buttonWithTitle:ToNS(T(L"Open GitHub...")) target:self action:@selector(githubClicked:)];
-    ghBtn.bezelStyle = NSBezelStyleRounded;
-    ghBtn.frame = NSMakeRect(138, 16, 140, 30);
-    [root addSubview:ghBtn];
-
-    _sendBtn = [NSButton buttonWithTitle:ToNS(T(L"Send report")) target:self action:@selector(sendClicked:)];
-    _sendBtn.bezelStyle = NSBezelStyleRounded;
-    _sendBtn.keyEquivalent = @"\r";
-    _sendBtn.frame = NSMakeRect(410, 16, 130, 30);
-    [root addSubview:_sendBtn];
+    NSButton* closeBtn = [NSButton buttonWithTitle:ToNS(T(L"Close")) target:self action:@selector(closeClicked:)];
+    closeBtn.bezelStyle = NSBezelStyleRounded;
+    closeBtn.keyEquivalent = @"\033";
+    closeBtn.frame = NSMakeRect(430, 16, 110, 30);
+    [root addSubview:closeBtn];
 }
 
 - (void)supportDeviceChanged:(id)sender {
@@ -2553,7 +2581,7 @@ static ReportWindowController* g_bugController = nil;
     if (!_bugMode) {
         NSInteger idx = _devicePopup.indexOfSelectedItem;
         const SupportCandidate* c = (idx >= 0 && (size_t)idx < _candidates.size()) ? &_candidates[(size_t)idx] : nullptr;
-        NSMutableString* s = [NSMutableString stringWithFormat:@"[Sent from BatteryHub %s, %@] ", appversion::text, osStr];
+        NSMutableString* s = [NSMutableString stringWithFormat:@"[Generated by hubbat %s, %@] ", appversion::text, osStr];
         if (!c) {
             [s appendString:@"Device not in list."];
         } else {
@@ -2572,7 +2600,7 @@ static ReportWindowController* g_bugController = nil;
         return s;
     }
 
-    NSMutableString* diag = [NSMutableString stringWithFormat:@"BatteryHub %s | %@", appversion::text, osStr];
+    NSMutableString* diag = [NSMutableString stringWithFormat:@"hubbat %s | %@", appversion::text, osStr];
     for (const auto& d : _bugDevices) {
         [diag appendFormat:@"\n- %@ [%@] %d%%%s",
          ToNS(d.name), ToNS(d.via), d.percent, d.charging ? " charging" : ""];
@@ -2581,31 +2609,6 @@ static ReportWindowController* g_bugController = nil;
         [diag appendFormat:@"\n- (unsupported) %@", ToNS(u)];
     }
     return diag;
-}
-
-- (std::string)payloadJson {
-    if (!_bugMode) {
-        std::wstring name = FromNS(_nameOrStepsField.stringValue);
-        std::wstring model = FromNS(_modelField.stringValue);
-        std::wstring type = FromNS(_typePopup.titleOfSelectedItem);
-        std::wstring notes = FromNS([self diagnosticSummary]);
-        std::string j = "{";
-        if (!name.empty()) j += "\"name\":" + JsonQuoteStr(name) + ",";
-        j += "\"model\":" + JsonQuoteStr(model) +
-             ",\"type\":" + JsonQuoteStr(type) +
-             ",\"notes\":" + JsonQuoteStr(notes) + "}";
-        return j;
-    }
-    std::wstring summary = FromNS(_modelField.stringValue);
-    std::wstring device = (_devicePopup.indexOfSelectedItem > 0) ? FromNS(_devicePopup.titleOfSelectedItem) : std::wstring{};
-    std::wstring steps = FromNS(_nameOrStepsField.stringValue);
-    std::wstring diag = (_diagCheck.state == NSControlStateValueOn) ? FromNS([self diagnosticSummary]) : std::wstring{};
-    std::string j = "{\"type\":\"bug\",\"summary\":" + JsonQuoteStr(summary);
-    if (!device.empty()) j += ",\"device\":" + JsonQuoteStr(device);
-    if (!steps.empty()) j += ",\"steps\":" + JsonQuoteStr(steps);
-    if (!diag.empty()) j += ",\"diagnostics\":" + JsonQuoteStr(diag);
-    j += "}";
-    return j;
 }
 
 - (void)refreshPreview {
@@ -2628,63 +2631,657 @@ static ReportWindowController* g_bugController = nil;
     [pb setString:_previewText.string forType:NSPasteboardTypeString];
 }
 
-- (void)githubClicked:(id)sender {
+- (void)closeClicked:(id)sender {
     (void)sender;
-    [self copyClicked:nil];
-    NSString* url = _bugMode
-        ? @"https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/new?template=bug-report.yml"
-        : @"https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/new?template=device-request.yml";
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
-}
-
-- (void)sendClicked:(id)sender {
-    (void)sender;
-    if (_modelField.stringValue.length == 0) {
-        NSAlert* alert = [[NSAlert alloc] init];
-        alert.messageText = self.window.title;
-        alert.informativeText = ToNS(_bugMode ? T(L"Please enter a short summary first.")
-                                              : T(L"Please enter the device model first."));
-        [alert runModal];
-        return;
-    }
-    _sendBtn.enabled = NO;
-    std::string body = [self payloadJson];
-    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://krisgfx.com/tools/api/requests"]
-                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:15.0];
-    req.HTTPMethod = @"POST";
-    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    req.HTTPBody = [NSData dataWithBytes:body.data() length:body.size()];
-
-    __weak ReportWindowController* weakSelf = self;
-    NSURLSessionDataTask* task = [[NSURLSession sharedSession] dataTaskWithRequest:req
-        completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
-            (void)data;
-            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
-                ? ((NSHTTPURLResponse*)response).statusCode : 0;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                ReportWindowController* s = weakSelf;
-                if (!s) return;
-                s->_sendBtn.enabled = YES;
-                NSAlert* alert = [[NSAlert alloc] init];
-                alert.messageText = s.window.title;
-                if (!error && status >= 200 && status < 300) {
-                    alert.informativeText = ToNS(T(L"Thank you! Your submission was sent."));
-                    [alert runModal];
-                    [s close];
-                } else {
-                    alert.informativeText = ToNS(T(L"Could not reach the server. You can copy the info and submit via GitHub instead."));
-                    [alert runModal];
-                }
-            });
-        }];
-    [task resume];
+    [self close];
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
     (void)notification;
     if (g_supportController == self) g_supportController = nil;
     if (g_bugController == self) g_bugController = nil;
+}
+@end
+
+// ---- Apple Watch Setup & Status Window ----------------------------------------------------------
+
+@interface WatchSetupWindowController : NSWindowController <NSWindowDelegate, NSTextFieldDelegate>
+@property (nonatomic, assign) BOOL demo;
+@property (nonatomic, copy) void (^onConfigChanged)(void);
+- (void)reloadData;
+@end
+
+static WatchSetupWindowController* g_watchSetupController = nil;
+
+@implementation WatchSetupWindowController {
+    NSView* _statusDot;
+    NSTextField* _statusTitleLabel;
+    NSTextField* _statusDetailLabel;
+    NSTextField* _hintLabel;
+
+    NSButton* _enableCheck;
+    NSButton* _lanCheck;
+    NSTextField* _portField;
+    NSButton* _applyPortBtn;
+    NSTextField* _serverStateLabel;
+
+    NSTextField* _hostValueLabel;
+    NSTextField* _endpointValueLabel;
+    NSTextField* _tokenValueLabel;
+    NSButton* _copyBtn;
+    NSButton* _testBtn;
+    NSButton* _rotateBtn;
+    NSTextField* _actionFeedbackLabel;
+    NSTextField* _shortcutsGuideLabel;
+}
+
+- (instancetype)initWithDemo:(BOOL)demo {
+    NSRect frame = NSMakeRect(0, 0, 640, 635);
+    NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    self = [super initWithWindow:win];
+    if (self) {
+        _demo = demo;
+        win.delegate = self;
+        win.title = ToNS(T(L"Apple Watch Setup & Status"));
+        [win center];
+        [self buildUI];
+        [self reloadData];
+    }
+    return self;
+}
+
+- (NSBox*)makeCard {
+    NSBox* box = [[NSBox alloc] init];
+    box.boxType = NSBoxCustom;
+    box.cornerRadius = 10;
+    box.borderWidth = 1;
+    box.borderColor = [NSColor separatorColor];
+    box.fillColor = [NSColor controlBackgroundColor];
+    box.contentViewMargins = NSMakeSize(14, 12);
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    return box;
+}
+
+- (void)buildUI {
+    NSView* root = self.window.contentView;
+
+    // Live Status Banner
+    NSBox* statusBox = [self makeCard];
+    [root addSubview:statusBox];
+
+    _statusDot = [[NSView alloc] init];
+    _statusDot.wantsLayer = YES;
+    _statusDot.layer.cornerRadius = 6;
+    _statusDot.translatesAutoresizingMaskIntoConstraints = NO;
+    [statusBox.contentView addSubview:_statusDot];
+
+    _statusTitleLabel = [NSTextField labelWithString:@""];
+    _statusTitleLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+    _statusTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [statusBox.contentView addSubview:_statusTitleLabel];
+
+    _statusDetailLabel = [NSTextField wrappingLabelWithString:@""];
+    _statusDetailLabel.font = [NSFont systemFontOfSize:12];
+    _statusDetailLabel.textColor = [NSColor secondaryLabelColor];
+    _statusDetailLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [statusBox.contentView addSubview:_statusDetailLabel];
+
+    _hintLabel = [NSTextField wrappingLabelWithString:@""];
+    _hintLabel.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _hintLabel.textColor = [NSColor systemBlueColor];
+    _hintLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [statusBox.contentView addSubview:_hintLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_statusDot.topAnchor constraintEqualToAnchor:statusBox.contentView.topAnchor constant:4],
+        [_statusDot.leadingAnchor constraintEqualToAnchor:statusBox.contentView.leadingAnchor],
+        [_statusDot.widthAnchor constraintEqualToConstant:12],
+        [_statusDot.heightAnchor constraintEqualToConstant:12],
+
+        [_statusTitleLabel.centerYAnchor constraintEqualToAnchor:_statusDot.centerYAnchor],
+        [_statusTitleLabel.leadingAnchor constraintEqualToAnchor:_statusDot.trailingAnchor constant:8],
+        [_statusTitleLabel.trailingAnchor constraintEqualToAnchor:statusBox.contentView.trailingAnchor],
+
+        [_statusDetailLabel.topAnchor constraintEqualToAnchor:_statusTitleLabel.bottomAnchor constant:5],
+        [_statusDetailLabel.leadingAnchor constraintEqualToAnchor:_statusTitleLabel.leadingAnchor],
+        [_statusDetailLabel.trailingAnchor constraintEqualToAnchor:statusBox.contentView.trailingAnchor],
+
+        [_hintLabel.topAnchor constraintEqualToAnchor:_statusDetailLabel.bottomAnchor constant:4],
+        [_hintLabel.leadingAnchor constraintEqualToAnchor:_statusTitleLabel.leadingAnchor],
+        [_hintLabel.trailingAnchor constraintEqualToAnchor:statusBox.contentView.trailingAnchor],
+        [_hintLabel.bottomAnchor constraintEqualToAnchor:statusBox.contentView.bottomAnchor],
+    ]];
+
+    // Step 1 Card
+    NSBox* step1Box = [self makeCard];
+    [root addSubview:step1Box];
+
+    NSTextField* step1Title = [NSTextField labelWithString:ToNS(T(L"Step 1: Enable Companion Sync on this Mac"))];
+    step1Title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    step1Title.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:step1Title];
+
+    _enableCheck = [NSButton checkboxWithTitle:ToNS(T(L"Enable Apple Watch Companion Sync"))
+                                         target:self
+                                         action:@selector(toggleChanged:)];
+    _enableCheck.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:_enableCheck];
+
+    _lanCheck = [NSButton checkboxWithTitle:ToNS(T(L"Allow connections from iPhone on local Wi-Fi"))
+                                      target:self
+                                      action:@selector(toggleChanged:)];
+    _lanCheck.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:_lanCheck];
+
+    NSTextField* portLbl = [NSTextField labelWithString:ToNS(T(L"Port:"))];
+    portLbl.font = [NSFont systemFontOfSize:12];
+    portLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:portLbl];
+
+    _portField = [[NSTextField alloc] init];
+    _portField.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+    _portField.delegate = self;
+    _portField.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:_portField];
+
+    _applyPortBtn = [NSButton buttonWithTitle:ToNS(T(L"Apply")) target:self action:@selector(applyPortClicked:)];
+    _applyPortBtn.bezelStyle = NSBezelStyleRounded;
+    _applyPortBtn.controlSize = NSControlSizeSmall;
+    _applyPortBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:_applyPortBtn];
+
+    _serverStateLabel = [NSTextField labelWithString:@""];
+    _serverStateLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _serverStateLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [step1Box.contentView addSubview:_serverStateLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [step1Title.topAnchor constraintEqualToAnchor:step1Box.contentView.topAnchor],
+        [step1Title.leadingAnchor constraintEqualToAnchor:step1Box.contentView.leadingAnchor],
+        [step1Title.trailingAnchor constraintEqualToAnchor:step1Box.contentView.trailingAnchor],
+
+        [_enableCheck.topAnchor constraintEqualToAnchor:step1Title.bottomAnchor constant:8],
+        [_enableCheck.leadingAnchor constraintEqualToAnchor:step1Box.contentView.leadingAnchor],
+
+        [_lanCheck.topAnchor constraintEqualToAnchor:_enableCheck.bottomAnchor constant:6],
+        [_lanCheck.leadingAnchor constraintEqualToAnchor:step1Box.contentView.leadingAnchor constant:18],
+
+        [portLbl.topAnchor constraintEqualToAnchor:_lanCheck.bottomAnchor constant:8],
+        [portLbl.leadingAnchor constraintEqualToAnchor:step1Box.contentView.leadingAnchor constant:18],
+        [_portField.centerYAnchor constraintEqualToAnchor:portLbl.centerYAnchor],
+        [_portField.leadingAnchor constraintEqualToAnchor:portLbl.trailingAnchor constant:6],
+        [_portField.widthAnchor constraintEqualToConstant:68],
+        [_applyPortBtn.centerYAnchor constraintEqualToAnchor:portLbl.centerYAnchor],
+        [_applyPortBtn.leadingAnchor constraintEqualToAnchor:_portField.trailingAnchor constant:6],
+        [_serverStateLabel.centerYAnchor constraintEqualToAnchor:portLbl.centerYAnchor],
+        [_serverStateLabel.leadingAnchor constraintEqualToAnchor:_applyPortBtn.trailingAnchor constant:12],
+        [_serverStateLabel.trailingAnchor constraintLessThanOrEqualToAnchor:step1Box.contentView.trailingAnchor],
+        [portLbl.bottomAnchor constraintEqualToAnchor:step1Box.contentView.bottomAnchor constant:-2],
+    ]];
+
+    // Step 2 Card
+    NSBox* step2Box = [self makeCard];
+    [root addSubview:step2Box];
+
+    NSTextField* step2Title = [NSTextField labelWithString:ToNS(T(L"Step 2: Connect your iPhone (Apple Shortcuts)"))];
+    step2Title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    step2Title.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:step2Title];
+
+    auto makeRowLabel = [&](NSString* text, bool mono) -> NSTextField* {
+        NSTextField* tf = [NSTextField labelWithString:text];
+        tf.font = mono ? [NSFont monospacedSystemFontOfSize:11.5 weight:NSFontWeightRegular]
+                       : [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        tf.selectable = mono;
+        tf.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        tf.translatesAutoresizingMaskIntoConstraints = NO;
+        [step2Box.contentView addSubview:tf];
+        return tf;
+    };
+
+    NSTextField* hostKeyLbl = makeRowLabel(ToNS(T(L"Host:")), false);
+    _hostValueLabel = makeRowLabel(@"", true);
+    NSTextField* epKeyLbl = makeRowLabel(ToNS(T(L"Endpoint:")), false);
+    _endpointValueLabel = makeRowLabel(@"", true);
+    NSTextField* tokKeyLbl = makeRowLabel(ToNS(T(L"Pairing Token:")), false);
+    _tokenValueLabel = makeRowLabel(@"", true);
+
+    _copyBtn = [NSButton buttonWithTitle:ToNS(T(L"Copy iPhone Shortcut Setup"))
+                                  target:self
+                                  action:@selector(copySetupClicked:)];
+    _copyBtn.bezelStyle = NSBezelStyleRounded;
+    _copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:_copyBtn];
+
+    _testBtn = [NSButton buttonWithTitle:ToNS(T(L"Test Local Connection"))
+                                  target:self
+                                  action:@selector(testConnectionClicked:)];
+    _testBtn.bezelStyle = NSBezelStyleRounded;
+    _testBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:_testBtn];
+
+    _rotateBtn = [NSButton buttonWithTitle:ToNS(T(L"Rotate Token"))
+                                    target:self
+                                    action:@selector(rotateTokenClicked:)];
+    _rotateBtn.bezelStyle = NSBezelStyleRounded;
+    _rotateBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:_rotateBtn];
+
+    _actionFeedbackLabel = [NSTextField labelWithString:@""];
+    _actionFeedbackLabel.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _actionFeedbackLabel.textColor = [NSColor secondaryLabelColor];
+    _actionFeedbackLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:_actionFeedbackLabel];
+
+    _shortcutsGuideLabel = [NSTextField wrappingLabelWithString:ToNS(T(
+        L"1. On iPhone, open Apple Shortcuts -> New Shortcut -> add \"Get Battery Level\" (or Watch battery).\n"
+        L"2. Add \"Get Contents of URL\" (Method: POST) to the Endpoint above with Header X-HubBat-Token.\n"
+        L"3. Set Request Body to JSON with Number field \"percent\" = Battery Level, then run or automate."))];
+    _shortcutsGuideLabel.font = [NSFont systemFontOfSize:11.5];
+    _shortcutsGuideLabel.textColor = [NSColor secondaryLabelColor];
+    _shortcutsGuideLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [step2Box.contentView addSubview:_shortcutsGuideLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [step2Title.topAnchor constraintEqualToAnchor:step2Box.contentView.topAnchor],
+        [step2Title.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [step2Title.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+
+        [hostKeyLbl.topAnchor constraintEqualToAnchor:step2Title.bottomAnchor constant:8],
+        [hostKeyLbl.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [hostKeyLbl.widthAnchor constraintEqualToConstant:105],
+        [_hostValueLabel.centerYAnchor constraintEqualToAnchor:hostKeyLbl.centerYAnchor],
+        [_hostValueLabel.leadingAnchor constraintEqualToAnchor:hostKeyLbl.trailingAnchor constant:6],
+        [_hostValueLabel.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+
+        [epKeyLbl.topAnchor constraintEqualToAnchor:hostKeyLbl.bottomAnchor constant:5],
+        [epKeyLbl.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [epKeyLbl.widthAnchor constraintEqualToConstant:105],
+        [_endpointValueLabel.centerYAnchor constraintEqualToAnchor:epKeyLbl.centerYAnchor],
+        [_endpointValueLabel.leadingAnchor constraintEqualToAnchor:epKeyLbl.trailingAnchor constant:6],
+        [_endpointValueLabel.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+
+        [tokKeyLbl.topAnchor constraintEqualToAnchor:epKeyLbl.bottomAnchor constant:5],
+        [tokKeyLbl.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [tokKeyLbl.widthAnchor constraintEqualToConstant:105],
+        [_tokenValueLabel.centerYAnchor constraintEqualToAnchor:tokKeyLbl.centerYAnchor],
+        [_tokenValueLabel.leadingAnchor constraintEqualToAnchor:tokKeyLbl.trailingAnchor constant:6],
+        [_tokenValueLabel.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+
+        [_copyBtn.topAnchor constraintEqualToAnchor:tokKeyLbl.bottomAnchor constant:10],
+        [_copyBtn.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [_testBtn.centerYAnchor constraintEqualToAnchor:_copyBtn.centerYAnchor],
+        [_testBtn.leadingAnchor constraintEqualToAnchor:_copyBtn.trailingAnchor constant:8],
+        [_rotateBtn.centerYAnchor constraintEqualToAnchor:_copyBtn.centerYAnchor],
+        [_rotateBtn.leadingAnchor constraintEqualToAnchor:_testBtn.trailingAnchor constant:8],
+
+        [_actionFeedbackLabel.topAnchor constraintEqualToAnchor:_copyBtn.bottomAnchor constant:6],
+        [_actionFeedbackLabel.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [_actionFeedbackLabel.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+
+        [_shortcutsGuideLabel.topAnchor constraintEqualToAnchor:_actionFeedbackLabel.bottomAnchor constant:6],
+        [_shortcutsGuideLabel.leadingAnchor constraintEqualToAnchor:step2Box.contentView.leadingAnchor],
+        [_shortcutsGuideLabel.trailingAnchor constraintEqualToAnchor:step2Box.contentView.trailingAnchor],
+        [_shortcutsGuideLabel.bottomAnchor constraintEqualToAnchor:step2Box.contentView.bottomAnchor],
+    ]];
+
+    // Step 3 Card
+    NSBox* step3Box = [self makeCard];
+    [root addSubview:step3Box];
+
+    NSTextField* step3Title = [NSTextField labelWithString:ToNS(T(L"Step 3: Automatic updates"))];
+    step3Title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    step3Title.translatesAutoresizingMaskIntoConstraints = NO;
+    [step3Box.contentView addSubview:step3Title];
+
+    NSTextField* step3Body = [NSTextField wrappingLabelWithString:ToNS(T(L"Once connected, your Apple Watch updates automatically in the menu bar, battery alerts, status.json, and 30-day battery history."))];
+    step3Body.font = [NSFont systemFontOfSize:12];
+    step3Body.textColor = [NSColor secondaryLabelColor];
+    step3Body.translatesAutoresizingMaskIntoConstraints = NO;
+    [step3Box.contentView addSubview:step3Body];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [step3Title.topAnchor constraintEqualToAnchor:step3Box.contentView.topAnchor],
+        [step3Title.leadingAnchor constraintEqualToAnchor:step3Box.contentView.leadingAnchor],
+        [step3Title.trailingAnchor constraintEqualToAnchor:step3Box.contentView.trailingAnchor],
+        [step3Body.topAnchor constraintEqualToAnchor:step3Title.bottomAnchor constant:4],
+        [step3Body.leadingAnchor constraintEqualToAnchor:step3Box.contentView.leadingAnchor],
+        [step3Body.trailingAnchor constraintEqualToAnchor:step3Box.contentView.trailingAnchor],
+        [step3Body.bottomAnchor constraintEqualToAnchor:step3Box.contentView.bottomAnchor],
+    ]];
+
+    NSButton* closeBtn = [NSButton buttonWithTitle:ToNS(T(L"Close")) target:self action:@selector(closeClicked:)];
+    closeBtn.bezelStyle = NSBezelStyleRounded;
+    closeBtn.keyEquivalent = @"\033";
+    closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:closeBtn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [statusBox.topAnchor constraintEqualToAnchor:root.topAnchor constant:16],
+        [statusBox.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:18],
+        [statusBox.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-18],
+
+        [step1Box.topAnchor constraintEqualToAnchor:statusBox.bottomAnchor constant:12],
+        [step1Box.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:18],
+        [step1Box.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-18],
+
+        [step2Box.topAnchor constraintEqualToAnchor:step1Box.bottomAnchor constant:12],
+        [step2Box.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:18],
+        [step2Box.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-18],
+
+        [step3Box.topAnchor constraintEqualToAnchor:step2Box.bottomAnchor constant:12],
+        [step3Box.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:18],
+        [step3Box.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-18],
+
+        [closeBtn.topAnchor constraintGreaterThanOrEqualToAnchor:step3Box.bottomAnchor constant:12],
+        [closeBtn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-18],
+        [closeBtn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-14],
+    ]];
+}
+
+- (NSString*)formatAgeEpoch:(int64_t)epoch {
+    if (epoch <= 0) return ToNS(T(L"just now"));
+    int64_t now = static_cast<int64_t>(std::time(nullptr));
+    int64_t diff = std::max<int64_t>(0, now - epoch);
+    if (diff < 60) return ToNS(T(L"just now"));
+    if (diff < 3600) return ToNS(TF(L"{count} min ago", { { L"count", std::to_wstring(diff / 60) } }));
+    if (diff < 86400) return ToNS(TF(L"{count} h ago", { { L"count", std::to_wstring(diff / 3600) } }));
+    return ToNS(TF(L"{count} d ago", { { L"count", std::to_wstring(diff / 86400) } }));
+}
+
+- (void)reloadData {
+    auto cfg = watch_sync::CurrentConfig();
+    if (!_demo && cfg.token.empty()) {
+        cfg.token = watch_sync::EnsureToken();
+    }
+    auto snap = watch_sync::Snapshot();
+    const uint64_t nowMs = GetTickCount64();
+    const int64_t nowEpoch = static_cast<int64_t>(std::time(nullptr));
+
+    // Step 1 controls
+    _enableCheck.enabled = !_demo;
+    _lanCheck.enabled = !_demo;
+    _portField.enabled = !_demo;
+    _applyPortBtn.enabled = !_demo;
+    _testBtn.enabled = !_demo && snap.running;
+    _rotateBtn.enabled = !_demo;
+
+    _enableCheck.state = cfg.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    _lanCheck.state = cfg.allowLan ? NSControlStateValueOn : NSControlStateValueOff;
+    if (self.window.firstResponder != _portField.currentEditor) {
+        _portField.stringValue = [NSString stringWithFormat:@"%u", (unsigned)(cfg.port ? cfg.port : 49321)];
+    }
+
+    if (_demo) {
+        _serverStateLabel.stringValue = ToNS(T(L"Demo mode"));
+        _serverStateLabel.textColor = [NSColor secondaryLabelColor];
+    } else if (snap.running) {
+        _serverStateLabel.stringValue = ToNS(TF(L"Listening on port {port}", { { L"port", std::to_wstring(snap.port) } }));
+        _serverStateLabel.textColor = [NSColor systemGreenColor];
+    } else {
+        _serverStateLabel.stringValue = ToNS(T(L"Stopped"));
+        _serverStateLabel.textColor = [NSColor secondaryLabelColor];
+    }
+
+    // Step 2 connection details
+    uint16_t effectivePort = snap.port ? snap.port : (cfg.port ? cfg.port : 49321);
+    NSString* hostDisplayNS = cfg.allowLan
+        ? [NSString stringWithFormat:@"%s  (%s)", snap.hostName.c_str(), snap.localIp.c_str()]
+        : ToNS(T(L"127.0.0.1 (localhost only)"));
+    std::string endpointHost = cfg.allowLan ? snap.hostName : "127.0.0.1";
+    std::string endpointUrl = "http://" + endpointHost + ":" + std::to_string(effectivePort) + "/api/v1/watch/status";
+    std::string tokDisplay = _demo ? "demo-token-preview" : (!cfg.token.empty() ? cfg.token : snap.token);
+
+    _hostValueLabel.stringValue = hostDisplayNS;
+    _endpointValueLabel.stringValue = [NSString stringWithUTF8String:endpointUrl.c_str()];
+    _tokenValueLabel.stringValue = [NSString stringWithUTF8String:tokDisplay.c_str()];
+
+    // Live Status Banner
+    const watch_battery::WatchRecord* primary = nullptr;
+    const watch_battery::WatchRecord* hintRec = nullptr;
+    for (const auto& w : snap.watches) {
+        if (!primary || w.watchId == "primary") primary = &w;
+        if (w.mobileDeviceWatchDetected) hintRec = &w;
+    }
+
+    if (_demo) {
+        _statusDot.layer.backgroundColor = [NSColor systemGreenColor].CGColor;
+        _statusTitleLabel.stringValue = @"Apple Watch Series 10  ·  76%";
+        _statusDetailLabel.stringValue = ToNS(T(L"Demo mode — Companion Sync is disabled so your Mac's ports and settings are untouched."));
+        _hintLabel.stringValue = @"";
+        return;
+    }
+
+    if (primary && primary->source == watch_battery::WatchSource::MobileDevice &&
+        watch_battery::EvaluateLinkState(*primary, cfg, nowMs, nowEpoch) == watch_battery::WatchLinkState::Connected) {
+        _statusDot.layer.backgroundColor = [NSColor systemGreenColor].CGColor;
+        std::wstring name = !primary->watchName.empty() ? primary->watchName : L"Apple Watch";
+        _statusTitleLabel.stringValue = [NSString stringWithFormat:@"%@  ·  %d%% (%@)",
+                                         ToNS(name), primary->percent, ToNS(T(L"Connected via iPhone (USB)"))];
+        _statusDetailLabel.stringValue = [NSString stringWithFormat:@"%@  •  %@",
+                                          ToNS(T(primary->charging ? L"charging" : L"Connected")),
+                                          [self formatAgeEpoch:primary->lastUpdateEpoch]];
+        _hintLabel.stringValue = @"";
+        return;
+    }
+
+    if (!cfg.enabled) {
+        _statusDot.layer.backgroundColor = [NSColor systemGrayColor].CGColor;
+        _statusTitleLabel.stringValue = ToNS(T(L"Companion Sync is off"));
+        _statusDetailLabel.stringValue = ToNS(T(L"Turn on Step 1 below to receive wireless battery updates from your iPhone & Apple Watch."));
+        if (hintRec && !hintRec->mobileDeviceWatchName.empty()) {
+            _hintLabel.stringValue = ToNS(TF(L"Detected on USB iPhone: {name} — enable Step 1 for wireless updates.",
+                                             { { L"name", hintRec->mobileDeviceWatchName } }));
+        } else if (hintRec) {
+            _hintLabel.stringValue = ToNS(T(L"Apple Watch detected on connected iPhone — enable Step 1 for wireless updates."));
+        } else {
+            _hintLabel.stringValue = @"";
+        }
+        return;
+    }
+
+    if (!primary) {
+        _statusDot.layer.backgroundColor = [NSColor systemBlueColor].CGColor;
+        _statusTitleLabel.stringValue = ToNS(T(L"Ready — waiting for first reading from iPhone"));
+        _statusDetailLabel.stringValue = ToNS(T(L"Complete Step 2 on your iPhone and run the Shortcut once to start live monitoring."));
+        _hintLabel.stringValue = @"";
+        return;
+    }
+
+    const auto linkState = watch_battery::EvaluateLinkState(*primary, cfg, nowMs, nowEpoch);
+    std::wstring wname = !primary->watchName.empty() ? primary->watchName
+                       : (!primary->mobileDeviceWatchName.empty() ? primary->mobileDeviceWatchName : L"Apple Watch");
+    switch (linkState) {
+        case watch_battery::WatchLinkState::Connected: {
+            _statusDot.layer.backgroundColor = [NSColor systemGreenColor].CGColor;
+            NSString* chg = primary->full ? ToNS(T(L"fully charged"))
+                          : primary->charging ? ToNS(T(L"charging"))
+                          : ToNS(T(L"Connected"));
+            _statusTitleLabel.stringValue = [NSString stringWithFormat:@"%@  ·  %d%% (%@)",
+                                             ToNS(wname), primary->percent, chg];
+            _statusDetailLabel.stringValue = [NSString stringWithFormat:@"%@  •  %@",
+                                              ToNS(T(L"iPhone (Companion Sync)")),
+                                              [self formatAgeEpoch:primary->lastUpdateEpoch]];
+            break;
+        }
+        case watch_battery::WatchLinkState::Stale: {
+            _statusDot.layer.backgroundColor = [NSColor systemOrangeColor].CGColor;
+            NSString* lastStr = primary->lastKnownPercent >= 0
+                ? ToNS(TF(L"{percent}% (last known)", { { L"percent", std::to_wstring(primary->lastKnownPercent) } }))
+                : ToNS(T(L"Stale reading"));
+            _statusTitleLabel.stringValue = [NSString stringWithFormat:@"%@  ·  %@", ToNS(wname), lastStr];
+            _statusDetailLabel.stringValue = [NSString stringWithFormat:@"%@  •  %@",
+                                              ToNS(T(L"Stale reading")),
+                                              [self formatAgeEpoch:primary->lastUpdateEpoch]];
+            break;
+        }
+        case watch_battery::WatchLinkState::WatchDisconnected: {
+            _statusDot.layer.backgroundColor = [NSColor systemOrangeColor].CGColor;
+            _statusTitleLabel.stringValue = ToNS(T(L"Watch disconnected from iPhone"));
+            _statusDetailLabel.stringValue = primary->lastKnownPercent >= 0
+                ? [NSString stringWithFormat:@"%@  •  %@",
+                   ToNS(TF(L"{percent}% (last known)", { { L"percent", std::to_wstring(primary->lastKnownPercent) } })),
+                   ToNS(T(L"Keep your Apple Watch near your iPhone with Bluetooth on."))]
+                : ToNS(T(L"Keep your Apple Watch near your iPhone with Bluetooth on."));
+            break;
+        }
+        case watch_battery::WatchLinkState::CompanionUnreachable: {
+            _statusDot.layer.backgroundColor = [NSColor systemOrangeColor].CGColor;
+            _statusTitleLabel.stringValue = ToNS(T(L"Waiting for update from iPhone"));
+            _statusDetailLabel.stringValue = primary->lastKnownPercent >= 0
+                ? [NSString stringWithFormat:@"%@  •  %@",
+                   ToNS(TF(L"{percent}% (last known)", { { L"percent", std::to_wstring(primary->lastKnownPercent) } })),
+                   ToNS(T(L"Make sure your iPhone and Mac are on the same Wi-Fi network."))]
+                : ToNS(T(L"Make sure your iPhone and Mac are on the same Wi-Fi network."));
+            break;
+        }
+        case watch_battery::WatchLinkState::Unpaired: {
+            _statusDot.layer.backgroundColor = [NSColor systemRedColor].CGColor;
+            _statusTitleLabel.stringValue = ToNS(T(L"No Apple Watch paired to iPhone"));
+            _statusDetailLabel.stringValue = ToNS(T(L"Pair an Apple Watch in the Watch app on your iPhone."));
+            break;
+        }
+        case watch_battery::WatchLinkState::WaitingForUpdate:
+        default: {
+            _statusDot.layer.backgroundColor = [NSColor systemBlueColor].CGColor;
+            _statusTitleLabel.stringValue = ToNS(T(L"Ready — waiting for first reading from iPhone"));
+            _statusDetailLabel.stringValue = ToNS(T(L"Complete Step 2 on your iPhone and run the Shortcut once to start live monitoring."));
+            break;
+        }
+    }
+    if (hintRec && linkState == watch_battery::WatchLinkState::WaitingForUpdate) {
+        _hintLabel.stringValue = ToNS(T(L"Apple Watch detected on USB iPhone — run the Shortcut once for wireless updates."));
+    } else {
+        _hintLabel.stringValue = @"";
+    }
+}
+
+- (void)applyConfig:(const watch_battery::WatchConfig&)cfg {
+    std::string err;
+    if (!watch_sync::Configure(cfg, &err)) {
+        _actionFeedbackLabel.textColor = [NSColor systemRedColor];
+        _actionFeedbackLabel.stringValue = err.empty()
+            ? ToNS(T(L"Could not start Companion Sync server."))
+            : [NSString stringWithUTF8String:err.c_str()];
+    } else {
+        _actionFeedbackLabel.textColor = [NSColor secondaryLabelColor];
+    }
+    [self reloadData];
+    if (self.onConfigChanged) self.onConfigChanged();
+}
+
+- (void)toggleChanged:(id)sender {
+    (void)sender;
+    if (_demo) return;
+    auto cfg = watch_sync::CurrentConfig();
+    cfg.enabled = (_enableCheck.state == NSControlStateValueOn);
+    cfg.allowLan = (_lanCheck.state == NSControlStateValueOn);
+    if (cfg.token.empty()) cfg.token = watch_sync::EnsureToken();
+    [self applyConfig:cfg];
+}
+
+- (void)applyPortClicked:(id)sender {
+    (void)sender;
+    if (_demo) return;
+    std::wstring raw = FromNS(_portField.stringValue);
+    wchar_t* end = nullptr;
+    long p = std::wcstol(raw.c_str(), &end, 10);
+    while (end && *end == L' ') ++end;
+    if (raw.empty() || !end || *end != 0 || p < 1024 || p > 65535) {
+        _actionFeedbackLabel.textColor = [NSColor systemRedColor];
+        _actionFeedbackLabel.stringValue = ToNS(TF(L"Enter a whole number from {min} to {max}.", {
+            { L"min", L"1024" }, { L"max", L"65535" }
+        }));
+        return;
+    }
+    auto cfg = watch_sync::CurrentConfig();
+    cfg.port = static_cast<uint16_t>(p);
+    [self applyConfig:cfg];
+}
+
+- (void)copySetupClicked:(id)sender {
+    (void)sender;
+    auto cfg = watch_sync::CurrentConfig();
+    auto snap = watch_sync::Snapshot();
+    uint16_t port = snap.port ? snap.port : (cfg.port ? cfg.port : 49321);
+    std::string host = cfg.allowLan ? snap.hostName : "127.0.0.1";
+    std::string altIp = cfg.allowLan ? snap.localIp : "127.0.0.1";
+    std::string tok = _demo ? "demo-token-preview" : (!cfg.token.empty() ? cfg.token : snap.token);
+
+    NSString* setupText = [NSString stringWithFormat:
+        @"hubbat Apple Watch Companion Sync Setup\n"
+        @"-------------------------------------\n"
+        @"Endpoint URL: http://%s:%u/api/v1/watch/status\n"
+        @"Fallback LAN IP URL: http://%s:%u/api/v1/watch/status\n"
+        @"Method: POST\n"
+        @"Header: X-HubBat-Token: %s\n"
+        @"JSON Body: {\"percent\": <Battery Level Number>, \"charging\": false, \"watchName\": \"Apple Watch\"}\n\n"
+        @"Apple Shortcuts (iPhone):\n"
+        @"1. Add \"Get Battery Level\" (or Apple Watch battery action).\n"
+        @"2. Add \"Get Contents of URL\" -> Method: POST -> URL above -> Header X-HubBat-Token.\n"
+        @"3. Request Body: JSON -> Number \"percent\" = Battery Level.\n",
+        host.c_str(), (unsigned)port,
+        altIp.c_str(), (unsigned)port,
+        tok.c_str()];
+
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:setupText forType:NSPasteboardTypeString];
+
+    _actionFeedbackLabel.textColor = [NSColor systemGreenColor];
+    _actionFeedbackLabel.stringValue = ToNS(T(L"Copied setup details to clipboard."));
+}
+
+- (void)testConnectionClicked:(id)sender {
+    (void)sender;
+    if (_demo) return;
+    uint16_t port = watch_sync::ActivePort();
+    if (port == 0) {
+        _actionFeedbackLabel.textColor = [NSColor systemOrangeColor];
+        _actionFeedbackLabel.stringValue = ToNS(T(L"Local server is not running. Enable Companion Sync in Step 1 first."));
+        return;
+    }
+    _testBtn.enabled = NO;
+    __weak WatchSetupWindowController* weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        std::string body;
+        bool ok = watch_sync::SendLocalHealthCheck(port, &body);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WatchSetupWindowController* s = weakSelf;
+            if (!s) return;
+            s->_testBtn.enabled = YES;
+            if (ok) {
+                s->_actionFeedbackLabel.textColor = [NSColor systemGreenColor];
+                s->_actionFeedbackLabel.stringValue = ToNS(T(L"Local server is reachable."));
+            } else {
+                s->_actionFeedbackLabel.textColor = [NSColor systemRedColor];
+                s->_actionFeedbackLabel.stringValue = ToNS(T(L"Could not reach local server."));
+            }
+        });
+    });
+}
+
+- (void)rotateTokenClicked:(id)sender {
+    (void)sender;
+    if (_demo) return;
+    watch_sync::RotateToken();
+    _actionFeedbackLabel.textColor = [NSColor systemBlueColor];
+    _actionFeedbackLabel.stringValue = ToNS(T(L"Token rotated. Update your iPhone Shortcut with the new token."));
+    [self reloadData];
+    if (self.onConfigChanged) self.onConfigChanged();
+}
+
+- (void)closeClicked:(id)sender {
+    (void)sender;
+    [self close];
+}
+
+- (void)windowWillClose:(NSNotification*)notification {
+    (void)notification;
+    if (g_watchSetupController == self) g_watchSetupController = nil;
 }
 @end
 
@@ -2736,15 +3333,21 @@ NSImage* RenderStripImage(const std::vector<StripItem>& items,
     (void)warnOverride;
     if (items.empty()) return RenderPlaceholderStatusImage(isDarkBar);
 
-    NSDictionary* mainAttrs = @{
-        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightSemibold]
-    };
-    NSDictionary* compactAttrs = @{
-        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightBold]
-    };
-    NSDictionary* subAttrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:7.5 weight:NSFontWeightBold]
-    };
+    static NSFont* s_mainFont = nil;
+    static NSFont* s_compactFont = nil;
+    static NSFont* s_subFont = nil;
+    static NSDictionary* s_mainAttrs = nil;
+    static NSDictionary* s_compactAttrs = nil;
+    if (!s_mainFont) {
+        s_mainFont = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightSemibold];
+        s_compactFont = [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightBold];
+        s_subFont = [NSFont systemFontOfSize:7.5 weight:NSFontWeightBold];
+        s_mainAttrs = @{ NSFontAttributeName: s_mainFont };
+        s_compactAttrs = @{ NSFontAttributeName: s_compactFont };
+    }
+    NSDictionary* mainAttrs = s_mainAttrs;
+    NSDictionary* compactAttrs = s_compactAttrs;
+    NSDictionary* subAttrs = @{ NSFontAttributeName: s_subFont };
 
     struct Layout {
         CGFloat x;
@@ -2922,8 +3525,14 @@ NSImage* RenderDeviceStatusImage(const StripItem& item,
             ? (!item.text.empty() ? ToNS(coarse_level::IconLabel(item.text)) : [NSString stringWithFormat:@"%d", item.percent])
             : @"?";
         if (lbl.length == 0) lbl = @"?";
+        static NSFont* s_devFontSmall = nil;
+        static NSFont* s_devFontNormal = nil;
+        if (!s_devFontSmall) {
+            s_devFontSmall = [NSFont monospacedDigitSystemFontOfSize:9.5 weight:NSFontWeightBold];
+            s_devFontNormal = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightBold];
+        }
         NSDictionary* attrs = @{
-            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:(lbl.length >= 3 ? 9.5 : 11.5) weight:NSFontWeightBold],
+            NSFontAttributeName: (lbl.length >= 3 ? s_devFontSmall : s_devFontNormal),
             NSForegroundColorAttributeName: item.low ? barCol : accentCol
         };
         NSSize tsz = [lbl sizeWithAttributes:attrs];
@@ -3010,8 +3619,12 @@ NSImage* RenderNowPlayingStatusImage(const std::wstring& appName, bool playing, 
         ? (playing ? @"♫ ▶" : @"♫")
         : [NSString stringWithFormat:@"%@ %@", playing ? @"▶" : @"⏸", ToNS(appName)];
     if (txt.length > 18) txt = [[txt substringToIndex:17] stringByAppendingString:@"…"];
+    static NSFont* s_npFont = nil;
+    if (!s_npFont) {
+        s_npFont = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    }
     NSDictionary* attrs = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium],
+        NSFontAttributeName: s_npFont,
         NSForegroundColorAttributeName: isDarkBar ? [NSColor whiteColor] : [NSColor blackColor]
     };
     NSSize sz = [txt sizeWithAttributes:attrs];
@@ -3419,7 +4032,7 @@ bool PromptCustomOffset(int currentValue,
     }
 }
 
-// ---- Request Support & Report Bug Windows -------------------------------------------------------
+// ---- Request Support & Report Bug the host -------------------------------------------------------
 
 void ShowRequestSupportWindow() {
     @autoreleasepool {
@@ -3443,10 +4056,44 @@ void ShowReportBugWindow(const std::vector<DeviceStatus>& devices,
     }
 }
 
+void ShowWatchSetupWindow(bool demo, std::function<void()> onConfigChanged) {
+    @autoreleasepool {
+        [NSApp activateIgnoringOtherApps:YES];
+        if (!g_watchSetupController) {
+            g_watchSetupController = [[WatchSetupWindowController alloc] initWithDemo:demo];
+        }
+        g_watchSetupController.demo = demo;
+        g_watchSetupController.onConfigChanged = ^{
+            if (onConfigChanged) onConfigChanged();
+        };
+        [g_watchSetupController reloadData];
+        [g_watchSetupController showWindow:nil];
+        [g_watchSetupController.window makeKeyAndOrderFront:nil];
+    }
+}
+
+void RefreshWatchSetupWindowIfOpen() {
+    @autoreleasepool {
+        if (g_watchSetupController && g_watchSetupController.window.visible) {
+            [g_watchSetupController reloadData];
+        }
+    }
+}
+
+void CloseWatchSetupWindow() {
+    @autoreleasepool {
+        if (g_watchSetupController) {
+            [g_watchSetupController close];
+            g_watchSetupController = nil;
+        }
+    }
+}
+
 void CloseAllWindows() {
     CloseHistoryWindow();
     CloseDashboardWindow();
     CloseVolumeMixer();
+    CloseWatchSetupWindow();
     ShowFloatingWidget(false);
     @autoreleasepool {
         if (g_supportController) { [g_supportController close]; g_supportController = nil; }
@@ -3456,4 +4103,3 @@ void CloseAllWindows() {
 
 }  // namespace ui_macos
 
-#endif  // __APPLE__

@@ -5,7 +5,7 @@
 //   A0: name of the connected device, ASCII from byte 1 ("PULSE Explore")
 //   B0: device status; fails while nothing is connected. Byte 55 holds the earbud levels as two
 //       nibbles on a 0-15 scale: low nibble = left, high nibble = right.
-// Decoded from USB captures of the PlayStation Link app (version on Windows, November 2026) and
+// Decoded from USB captures of the PlayStation Link app (version on the host, November 2026) and
 // checked on one pair of PULSE Explore earbuds: AE = L 93% R 67%, FF = L 100% R 100%, matching
 // what the app showed. Charging state, the case level and buds-in-case readings are not decoded.
 // The PULSE Elite headset uses the same adapter, but its status layout is unverified, so other

@@ -1,5 +1,5 @@
 // Tests for the shared --json formatter (no hardware needed).
-// Run with: make -f linux/Makefile.linux test
+// Run with: make -f macos/Makefile.macos test
 #include "../src/json_output.h"
 
 #include <cassert>
@@ -49,8 +49,27 @@ int main() {
     assert(two.find("\"kind\":\"mouse\"") != std::string::npos);
     assert(two.find("},{") != std::string::npos);
 
+    DeviceStatus watch = s;
+    watch.key = L"watch:primary";
+    watch.name = L"Apple Watch";
+    watch.via = L"iPhone (Companion Sync)";
+    watch.kind = DeviceKind::Watch;
+    watch.percent = 82;
+    const std::string watchJson = DevicesToJson({watch});
+    assert(watchJson.find("\"kind\":\"watch\"") != std::string::npos);
+    assert(watchJson.find("\"key\":\"watch:primary\"") != std::string::npos);
+
+    DeviceStatus watchDisc = watch;
+    watchDisc.connected = false;
+    watchDisc.percent = -1;
+    watchDisc.detail.clear();
+    watchDisc.note = L"Watch disconnected from iPhone";
+    const std::string watchDiscJson = DevicesToJson({watchDisc});
+    assert(watchDiscJson.find("\"connected\":false") != std::string::npos);
+    assert(watchDiscJson.find("\"detail\":\"Watch disconnected from iPhone\"") != std::string::npos);
+
     // A device behind its receiver answers on both nodes, so a driver can report it twice under one
-    // identity key (the same unit id). One physical device must give one row (Linux hidraw case).
+    // identity key (the same unit id). One physical device must give one row (host raw HID case).
     DeviceStatus viaReceiver = s;
     viaReceiver.key = L"logi:unit:D3038CC0";
     viaReceiver.via = L"Logitech receiver";

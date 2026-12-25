@@ -1,7 +1,7 @@
 #pragma once
 // Native macOS CoreAudio mute/mixer/default-device switching, Now Playing media-key & playback
 // tracking, and idle Bluetooth controller disconnection interfaces.
-// Header hygiene: includes only portable shared headers and standard C++ headers (no Win32 headers).
+// Header hygiene: includes only portable shared headers and standard C++ headers.
 
 #include "../app_volume_model.h"
 #include "../event_source.h"

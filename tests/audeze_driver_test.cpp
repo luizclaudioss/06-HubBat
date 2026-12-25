@@ -1,7 +1,7 @@
 // Production Audeze Maxwell poller with a simulated HID transport. kCapturedXbox and the empty frame 07 00 80
 // are what an Xbox dongle (3329:4B18) sent while this driver was tested on it: the empty frame on every read
 // while the dongle was stuck, the captured one after it was replugged. kAnswer51 is a Maxwell dongle's answer
-// from HeadsetControl issue #573.
+// from reference protocol issue #573.
 #include "../src/drivers/drivers.h"
 
 #include <cstdio>
@@ -105,7 +105,7 @@ void ResetIo() {
     cursor.clear();
 }
 
-// The Xbox dongle as it enumerates on Windows; `forget` starts from a headset the driver has not seen.
+// The Xbox dongle as it enumerates on the host; `forget` starts from a headset the driver has not seen.
 PollContext XboxDongle(std::vector<std::vector<BYTE>> script, bool forget = true) {
     if (forget) {
         Forget();

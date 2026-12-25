@@ -7,7 +7,7 @@
 // games, joy.cpl and browsers that expect the reduced report stop seeing input (only Steam copes), so it
 // is never sent here. If something else (Steam, a game) has switched the pad, the full report is read as
 // is; otherwise the Bluetooth pad is listed without a level. Nothing is ever written to the controller.
-// Layout reference: Linux drivers/hid/hid-playstation.c.
+// Layout reference: host drivers/hid/hid-playstation.c.
 #include "drivers.h"
 
 namespace {

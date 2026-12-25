@@ -45,23 +45,15 @@ PollContext Poll(std::vector<std::vector<BYTE>> replies, const HidColl& c = Coll
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-#ifdef _WIN32
-    h_ = reinterpret_cast<HANDLE>(1);
-#else
     fd_ = 1;
-#endif
     ++opens;
     return true;
 }
 void HidDev::Close() {
-#ifdef _WIN32
-    h_ = INVALID_HANDLE_VALUE;
-#else
     fd_ = -1;
-#endif
 }
 // The scripted replies stand for what the dongle will answer next, so there is nothing stale to drop.
 void HidDev::Flush() {}

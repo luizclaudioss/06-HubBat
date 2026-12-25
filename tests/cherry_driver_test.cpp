@@ -47,11 +47,10 @@ bool HidDev::Open(const HidColl& c) {
     ++opens;
     if (!openOk) return false;
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 void HidDev::Flush() { pending.clear(); }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     writes.push_back(data);

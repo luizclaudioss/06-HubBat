@@ -1,5 +1,5 @@
 // SteelSeries wireless headsets and mice (VID 1038).
-// Headset protocols follow github.com/Sapd/HeadsetControl, mouse protocols github.com/flozz/rivalcfg
+// Headset protocols follow github.com/Sapd/reference protocol, mouse protocols github.com/flozz/rivalcfg
 // (Aerox 3 Wireless Gen 2: rivalcfg issue #276 and its device_aerox3_wireless_gen2 branch). The Aerox
 // models were cross-checked against github.com/yurtemre7/steel-mouse.
 #include "drivers.h"
@@ -59,9 +59,9 @@ bool Arctis9(HidDev& d, USHORT pid, DeviceStatus& s) {
 }
 
 // Arctis Pro Wireless: 41 AA -> [0]==02 offline (04 online); 40 AA -> [0] level 0..4.
-// HeadsetControl writes 41 AA through hidapi, which treats the first byte as a report ID. That only
-// reaches the base station on Linux; interface 0 does not number its reports (33-byte output report
-// = ID 0 + 32 bytes), so on Windows the command has to go behind a 0 report ID or it never arrives.
+// reference protocol writes 41 AA through hidapi, which treats the first byte as a report ID. That only
+// reaches the base station on host; interface 0 does not number its reports (33-byte output report
+// = ID 0 + 32 bytes), so on the host the command has to go behind a 0 report ID or it never arrives.
 bool ArctisProCmd(HidDev& d, BYTE cmd, std::vector<BYTE>& r) {
     if (WriteRead(d, { 0x00, cmd, 0xAA }, r) && !r.empty()) return true;
     return WriteRead(d, { cmd, 0xAA }, r) && !r.empty();  // in case a firmware numbers its reports

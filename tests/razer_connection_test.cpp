@@ -8,8 +8,8 @@ static std::map<USHORT,State> states;
 static std::vector<BYTE> request;
 bool HidDev::OpenFeatureOnly(const HidColl& c){c_=c;return true;}
 void HidDev::Close(){}
-bool HidDev::SetFeature(const std::vector<BYTE>& q){assert(q.size()==91&&q[7]==7&&(q[8]==0x80||q[8]==0x84));request=q;return true;}
-bool HidDev::GetFeature(BYTE,std::vector<BYTE>& r){r=request;auto s=states.at(c_.pid);r[1]=s.online?2:4;r[10]=request[8]==0x80?s.raw:s.charging;BYTE crc=0;for(int i=3;i<89;i++)crc^=r[i];r[89]=crc;return true;}
+bool HidDev::SetFeature(const std::vector<BYTE>& q){assert(q.size()==91&&((q[7]==7&&(q[8]==0x80||q[8]==0x84))||(q[7]==0x00&&q[8]==0xBF)));request=q;return true;}
+bool HidDev::GetFeature(BYTE,std::vector<BYTE>& r){r=request;bool isSlot=(request[7]==0x00&&request[8]==0xBF);bool isMouseProbe=(c_.pid==0x02D5&&(request[2]==0x1F||request[2]==0x3F));if(isSlot||isMouseProbe){r[1]=5;BYTE crc=0;for(int i=3;i<89;i++)crc^=r[i];r[89]=crc;return true;}auto s=states.at(c_.pid);r[1]=s.online?2:4;r[10]=request[8]==0x80?s.raw:s.charging;BYTE crc=0;for(int i=3;i<89;i++)crc^=r[i];r[89]=crc;return true;}
 std::wstring HidProduct(const HidColl&){return L"Razer Test Keyboard";}
 std::wstring Hex4(USHORT v){wchar_t b[8];swprintf(b,8,L"%04X",v);return b;}
 int Clamp100(int x){return x<0?0:x>100?100:x;}

@@ -19,7 +19,7 @@ The driver falls back to normal single-device polling when the slot list is unav
 
 ## Verification
 
-- Hardware tested on Windows with a BlackWidow V4 Tenkeyless HyperSpeed receiver (`1532:02D5`) and a Viper V3 Pro SE (`1532:00DF`) paired to it. The mouse's own receiver was unplugged.
+- Hardware tested on the host with a BlackWidow V4 Tenkeyless HyperSpeed receiver (`1532:02D5`) and a Viper V3 Pro SE (`1532:00DF`) paired to it. The mouse's own receiver was unplugged.
 - With the keyboard asleep, the receiver returned `02 01 00 DF 00 02 D5` at the start of the slot reply. BatteryHub reported the mouse at 37% on 15 consecutive polls.
 - With both devices awake, the 1.1.2 installer payload reported the mouse at 37% and the keyboard at 94% in all ten polls. An earlier 15-poll run returned the mouse each time and missed one keyboard reply.
 - The public capture shows the same slot format with a Naga V2 Pro receiver (`1532:00A8`) paired with a DeathStalker V2 Pro Tenkeyless (`1532:0296`). [OpenRazer hardware capture](https://github.com/openrazer/openrazer/issues/1892)

@@ -4,8 +4,8 @@
 
 #include "devices.h"
 
-// One device as exposed to external tools (YASB, Rainmeter, scripts, ...). Kept separate from
-// DeviceStatus so the JSON/snapshot code does not need the tray state in main.cpp.
+// One device as exposed to external tools (scripts, menu bar helpers, etc.). Kept separate from
+// DeviceStatus so the JSON/snapshot code does not need UI state.
 struct StatusDevice {
     std::wstring key;
     std::wstring name;
@@ -35,7 +35,7 @@ std::string BuildStatusJson(const std::vector<StatusDevice>& devices, const std:
 // Current UTC time as "2026-11-17T12:34:56Z".
 std::string IsoTimestampNow();
 
-// %LOCALAPPDATA%\WirelessBattery\status.json (falls back to %TEMP%).
+// $HUBBAT_DATA_DIR/hubbat/status.json or ~/Library/Application Support/hubbat/status.json.
 std::wstring StatusSnapshotPath();
 
 // Writes the snapshot atomically (temp file, then rename). Failures are silent: the app must keep

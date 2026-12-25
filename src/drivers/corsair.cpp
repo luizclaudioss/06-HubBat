@@ -1,6 +1,6 @@
 // Corsair wireless headsets, mice and keyboards (VID 1B1C).
 //  * Void / Void Pro / Void Elite / HS70 / HS80 family: output C9 64 -> [2] % (bit 7 = mic up), [4] status
-//    (0 offline, 1-2 ok, 4-5 charging). From github.com/Sapd/HeadsetControl.
+//    (0 offline, 1-2 ok, 4-5 charging). From github.com/Sapd/reference protocol.
 //  * "Bragi" devices (Virtuoso, Void V2, HS80 MAX, Slipstream mice/keyboards): wire bytes
 //    02 <target> 02 <property> = GET; reply [1] source, [2] 02, [3] status (0 ok), [4..7] value LE.
 //    Property 0F = battery (0..1000), 10 = charge state (1 charging, 3 full), 12 = product id (as in OpenRGB). Target 08 is the device

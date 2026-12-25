@@ -9,14 +9,14 @@
 //    * 2DC8:6003 / 6006  8BitDo Pro 2
 //    * 2DC8:6001 / 6101  8BitDo SN30 Pro
 //    * 2DC8:6000 / 6100  8BitDo SF30 Pro
-//    * 2DC8:3106  8BitDo Ultimate Wireless / Pro 2 wired (as Linux xpad names it); shown under its own USB
+//    * 2DC8:3106  8BitDo Ultimate Wireless / Pro 2 wired (as host xpad names it); shown under its own USB
 //                 product name. Untested here: in X-input mode the pad itself is not a HID device and only
 //                 the vendor channel below can answer.
 //    Layout reference: SDL, src/joystick/hidapi/SDL_hidapi_8bitdo.c (HandleStatePacket).
 //
 // 2. Vendor config/telemetry channel (usage page FF7A or FFA0, usage 0001, 64-byte reports,
 //    output report 81, input report 02):
-//    In X-input mode (2DC8:310B) the 2.4 GHz dongle emulates a wired Xbox 360 pad to XInput,
+//    In X-input mode (2DC8:310B) the 2.4 GHz dongle emulates a wired Xbox 360 pad to gamepad,
 //    but its FF7A:0001 vendor collection answers read-only status queries:
 //      [81 04 20 01 ...]             -> [02 04 04 00 20 01 01 00 ...], byte 18 = 1 when linked
 //      [81 04 21 01 00 00 06 ...]    -> [02 04 04 00 21 01 06 00 ...], byte 18 = battery % (1..100)

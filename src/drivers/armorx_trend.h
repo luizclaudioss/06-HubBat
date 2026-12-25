@@ -3,7 +3,7 @@
 // guessed from the trend. Readings are median-smoothed to ride out the jitter of a tired battery,
 // and charging needs a sustained rise, not one bounce. The controller's LED stays the ground truth
 // (solid red = charging, green = full).
-// Kept independent of Win32 so it can be tested without the controller.
+// Kept independent of platform so it can be tested without the controller.
 #include <algorithm>
 #include <deque>
 #include <vector>

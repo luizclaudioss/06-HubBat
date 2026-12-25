@@ -85,12 +85,11 @@ void GateTests() {
 
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     // Read-only: only the three status requests, never a set command (21, 22, ...).
     assert(data.size() == 4 && data[0] == 0x06 && data[1] == 0xFF && data[2] == 0xBB);

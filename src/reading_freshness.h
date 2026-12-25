@@ -2,7 +2,7 @@
 // Battery reading age policy (PR #2143). Only an actual, connected, non-sleeping percentage sample updates
 // the timestamp; missing, offline or cached samples are not fresh data. The thresholds grow with the poll
 // interval, so a long "Check battery every" choice does not make every reading look stale between polls.
-// Portable C++17: no Windows APIs and no I/O.
+// Portable C++17: no platform APIs and no I/O.
 #include <algorithm>
 #include <cstdint>
 

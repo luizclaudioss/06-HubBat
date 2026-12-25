@@ -72,7 +72,7 @@ bool IsLegacyVT3Pro(USHORT pid) {
            pid == 0x185A || pid == 0x1200;
 }
 
-// Keep open handles between polls (like PollXenta) so Windows buffers passive status reports
+// Keep open handles between polls (like PollXenta) so the host buffers passive status reports
 // arriving during the 60 s refresh interval instead of missing mice whose push interval is >5 s.
 std::map<std::wstring, std::unique_ptr<HidDev>> g_rapoo;  // by collection path
 
@@ -117,11 +117,12 @@ bool ReadBattery(std::unique_ptr<HidDev>& slot, const HidColl& c, Rapoo::Battery
 void PollRapoo(PollContext& ctx) {
     std::set<std::wstring> present;
     for (auto [vid, pid] : ctx.Products(0x24AE)) {
-        for (const HidColl* c : ctx.Find(vid, pid, [pid](const HidColl& c) {
+        const USHORT curPid = pid;
+        for (const HidColl* c : ctx.Find(vid, pid, [curPid](const HidColl& c) {
                  // The other vendor collections are for configuration/firmware, not battery.
                  return c.page() == 0xFF00 && c.usage() == 0x0002 &&
-                        (c.inLen() == 16 || c.inLen() == 19 || (c.inLen() == 13 && (pid == 0x1417 || pid == 0x1214)) ||
-                         (c.inLen() == 7 && IsLegacyVT3Pro(pid)));
+                        (c.inLen() == 16 || c.inLen() == 19 || (c.inLen() == 13 && (curPid == 0x1417 || curPid == 0x1214)) ||
+                         (c.inLen() == 7 && IsLegacyVT3Pro(curPid)));
              })) {
             present.insert(c->path);
             auto& slot = g_rapoo[c->path];

@@ -31,15 +31,15 @@ HidColl Collection(USHORT vid, USHORT pid, const wchar_t* path, USHORT page, USH
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return true;
 }
 bool HidDev::OpenFeatureOnly(const HidColl& c) { return Open(c); }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     lastWrite = data;
     return true;

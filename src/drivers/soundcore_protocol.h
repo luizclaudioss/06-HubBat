@@ -1,6 +1,6 @@
 #pragma once
 // Anker Soundcore Bluetooth RFCOMM packet framing and battery decoding.
-// Kept independent of Win32 so captured packets can be unit-tested without hardware.
+// Kept independent of platform so captured packets can be unit-tested without hardware.
 //
 // Packet layout (little-endian length, 1-byte additive checksum over all preceding bytes):
 //   Outbound (host -> device): 08 EE 00 00 00 [cmd0] [cmd1] [lenLo] [lenHi] [body...] [checksum]

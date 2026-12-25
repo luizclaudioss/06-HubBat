@@ -219,7 +219,7 @@ unsigned MacKeyCodeToVk(uint16_t macKeyCode) {
 
 uint32_t ModsToCarbonMods(unsigned mods) {
     uint32_t out = 0;
-    if (mods & hotkeys::kWin) out |= cmdKey;
+    if (mods & hotkeys::kCmd) out |= cmdKey;
     if (mods & hotkeys::kCtrl) out |= controlKey;
     if (mods & hotkeys::kAlt) out |= optionKey;
     if (mods & hotkeys::kShift) out |= shiftKey;
@@ -231,7 +231,7 @@ std::wstring MacComboText(const Combo& c) {
     if (c.mods & hotkeys::kCtrl) s += L"⌃";
     if (c.mods & hotkeys::kAlt) s += L"⌥";
     if (c.mods & hotkeys::kShift) s += L"⇧";
-    if (c.mods & hotkeys::kWin) s += L"⌘";
+    if (c.mods & hotkeys::kCmd) s += L"⌘";
     if (c.vk) s += hotkeys::KeyName(c.vk);
     return s;
 }
@@ -243,62 +243,62 @@ const std::vector<MacShortcutEntry>& MacCatalog() {
             Combo c{ mods, vk };
             v.push_back({ c, MacComboText(c), what, where, global });
         };
-        using hotkeys::kWin;
+        using hotkeys::kCmd;
         using hotkeys::kCtrl;
         using hotkeys::kAlt;
         using hotkeys::kShift;
 
         // Global macOS system shortcuts
-        add(kWin, ' ', L"Open Spotlight search", L"macOS", true);
-        add(kWin | kAlt, ' ', L"Open Finder search window", L"macOS", true);
-        add(kWin, 0x09, L"Switch between open apps", L"macOS", true);
-        add(kWin | kShift, 0x09, L"Switch apps backwards", L"macOS", true);
-        add(kWin | kAlt, 0x1B, L"Force Quit Applications", L"macOS", true);
-        add(kWin | kCtrl, 'Q', L"Lock screen immediately", L"macOS", true);
-        add(kWin | kShift, 'Q', L"Log out of macOS user account", L"macOS", true);
-        add(kWin | kShift, '3', L"Save full-screen screenshot", L"macOS", true);
-        add(kWin | kShift, '4', L"Capture selected screen area", L"macOS", true);
-        add(kWin | kShift, '5', L"Open Screenshot & Screen Recording", L"macOS", true);
-        add(kWin | kCtrl, ' ', L"Open Character Viewer (Emoji & Symbols)", L"macOS", true);
-        add(kWin | kAlt, 'D', L"Show or hide the Dock", L"macOS", true);
+        add(kCmd, ' ', L"Open Spotlight search", L"macOS", true);
+        add(kCmd | kAlt, ' ', L"Open Finder search window", L"macOS", true);
+        add(kCmd, 0x09, L"Switch between open apps", L"macOS", true);
+        add(kCmd | kShift, 0x09, L"Switch apps backwards", L"macOS", true);
+        add(kCmd | kAlt, 0x1B, L"Force Quit Applications", L"macOS", true);
+        add(kCmd | kCtrl, 'Q', L"Lock screen immediately", L"macOS", true);
+        add(kCmd | kShift, 'Q', L"Log out of macOS user account", L"macOS", true);
+        add(kCmd | kShift, '3', L"Save full-screen screenshot", L"macOS", true);
+        add(kCmd | kShift, '4', L"Capture selected screen area", L"macOS", true);
+        add(kCmd | kShift, '5', L"Open Screenshot & Screen Recording", L"macOS", true);
+        add(kCmd | kCtrl, ' ', L"Open Character Viewer (Emoji & Symbols)", L"macOS", true);
+        add(kCmd | kAlt, 'D', L"Show or hide the Dock", L"macOS", true);
         add(kCtrl, 0x26, L"Mission Control", L"macOS", true);
         add(kCtrl, 0x28, L"Application windows (App Exposé)", L"macOS", true);
         add(kCtrl, 0x25, L"Move left a Space", L"macOS", true);
         add(kCtrl, 0x27, L"Move right a Space", L"macOS", true);
-        add(kWin | kCtrl, 'F', L"Toggle full screen", L"macOS", true);
+        add(kCmd | kCtrl, 'F', L"Toggle full screen", L"macOS", true);
         add(kCtrl, ' ', L"Select previous input source", L"macOS", true);
         add(kCtrl | kAlt, ' ', L"Select next input source", L"macOS", true);
 
         // Standard macOS application shortcuts
-        add(kWin, 'Q', L"Quit the active app", L"Most macOS apps", false);
-        add(kWin, 'W', L"Close the front window / tab", L"Most macOS apps", false);
-        add(kWin, 'H', L"Hide the windows of the front app", L"Most macOS apps", false);
-        add(kWin | kAlt, 'H', L"Hide all other apps", L"Most macOS apps", false);
-        add(kWin, 'M', L"Minimize the front window", L"Most macOS apps", false);
-        add(kWin | kAlt, 'M', L"Minimize all windows of the front app", L"Most macOS apps", false);
-        add(kWin, 'A', L"Select all", L"Most macOS apps", false);
-        add(kWin, 'C', L"Copy", L"Most macOS apps", false);
-        add(kWin, 'V', L"Paste", L"Most macOS apps", false);
-        add(kWin, 'X', L"Cut", L"Most macOS apps", false);
-        add(kWin, 'Z', L"Undo", L"Most macOS apps", false);
-        add(kWin | kShift, 'Z', L"Redo", L"Most macOS apps", false);
-        add(kWin, 'S', L"Save", L"Most macOS apps", false);
-        add(kWin, 'O', L"Open", L"Most macOS apps", false);
-        add(kWin, 'N', L"New window / document", L"Most macOS apps", false);
-        add(kWin, 'T', L"New tab", L"Most macOS apps", false);
-        add(kWin, 'F', L"Find", L"Most macOS apps", false);
-        add(kWin, 'P', L"Print", L"Most macOS apps", false);
-        add(kWin, 'R', L"Reload / Refresh", L"Browsers", false);
-        add(kWin | kShift, 'T', L"Reopen closed tab", L"Browsers", false);
-        add(kWin, 0xBC, L"Open Settings", L"Most macOS apps", false);
+        add(kCmd, 'Q', L"Quit the active app", L"Most macOS apps", false);
+        add(kCmd, 'W', L"Close the front window / tab", L"Most macOS apps", false);
+        add(kCmd, 'H', L"Hide the windows of the front app", L"Most macOS apps", false);
+        add(kCmd | kAlt, 'H', L"Hide all other apps", L"Most macOS apps", false);
+        add(kCmd, 'M', L"Minimize the front window", L"Most macOS apps", false);
+        add(kCmd | kAlt, 'M', L"Minimize all windows of the front app", L"Most macOS apps", false);
+        add(kCmd, 'A', L"Select all", L"Most macOS apps", false);
+        add(kCmd, 'C', L"Copy", L"Most macOS apps", false);
+        add(kCmd, 'V', L"Paste", L"Most macOS apps", false);
+        add(kCmd, 'X', L"Cut", L"Most macOS apps", false);
+        add(kCmd, 'Z', L"Undo", L"Most macOS apps", false);
+        add(kCmd | kShift, 'Z', L"Redo", L"Most macOS apps", false);
+        add(kCmd, 'S', L"Save", L"Most macOS apps", false);
+        add(kCmd, 'O', L"Open", L"Most macOS apps", false);
+        add(kCmd, 'N', L"New window / document", L"Most macOS apps", false);
+        add(kCmd, 'T', L"New tab", L"Most macOS apps", false);
+        add(kCmd, 'F', L"Find", L"Most macOS apps", false);
+        add(kCmd, 'P', L"Print", L"Most macOS apps", false);
+        add(kCmd, 'R', L"Reload / Refresh", L"Browsers", false);
+        add(kCmd | kShift, 'T', L"Reopen closed tab", L"Browsers", false);
+        add(kCmd, 0xBC, L"Open Settings", L"Most macOS apps", false);
 
         // Voice / Conferencing apps on macOS
-        add(kWin | kShift, 'M', L"Mute the microphone", L"Discord, Teams", false);
-        add(kWin | kShift, 'D', L"Deafen", L"Discord", false);
-        add(kWin | kShift, 'A', L"Mute or unmute audio", L"Zoom", false);
-        add(kWin | kShift, 'V', L"Start or stop video", L"Zoom", false);
-        add(kWin | kShift, 'O', L"Toggle camera", L"Teams", false);
-        add(kWin | kShift, 'K', L"Raise hand", L"Teams", false);
+        add(kCmd | kShift, 'M', L"Mute the microphone", L"Discord, Teams", false);
+        add(kCmd | kShift, 'D', L"Deafen", L"Discord", false);
+        add(kCmd | kShift, 'A', L"Mute or unmute audio", L"Zoom", false);
+        add(kCmd | kShift, 'V', L"Start or stop video", L"Zoom", false);
+        add(kCmd | kShift, 'O', L"Toggle camera", L"Teams", false);
+        add(kCmd | kShift, 'K', L"Raise hand", L"Teams", false);
         return v;
     }();
     return catalog;
@@ -438,13 +438,13 @@ void UnregisterAll() {
     }
 
     unsigned mods = 0;
-    if (flags & NSEventModifierFlagCommand) mods |= hotkeys::kWin;
+    if (flags & NSEventModifierFlagCommand) mods |= hotkeys::kCmd;
     if (flags & NSEventModifierFlagControl) mods |= hotkeys::kCtrl;
     if (flags & NSEventModifierFlagOption) mods |= hotkeys::kAlt;
     if (flags & NSEventModifierFlagShift) mods |= hotkeys::kShift;
 
     // Avoid capturing plain typing keys without Cmd/Ctrl/Option.
-    if ((mods & (hotkeys::kWin | hotkeys::kCtrl | hotkeys::kAlt)) == 0) {
+    if ((mods & (hotkeys::kCmd | hotkeys::kCtrl | hotkeys::kAlt)) == 0) {
         mods |= hotkeys::kCtrl | hotkeys::kAlt;
     }
 
@@ -915,7 +915,7 @@ void UnregisterAll() {
     for (size_t i = 0; i < _list.size(); i++) {
         if (static_cast<NSInteger>(i) != skip && _list[i].combo == c) {
             level = StatusLevel::Bad;
-            return T(L"Another BatteryHub shortcut already uses these keys.");
+            return T(L"Another hubbat shortcut already uses these keys.");
         }
     }
     auto hits = hotkeys_macos::LookupMacCatalog(c);
@@ -936,7 +936,7 @@ void UnregisterAll() {
     if (k->global) {
         return TF(L"{app} uses this when it runs: {what}", { { L"app", k->where }, { L"what", k->what } });
     }
-    return TF(L"Inside {app}: {what}. BatteryHub would take these keys from it.",
+    return TF(L"Inside {app}: {what}. hubbat would take these keys from it.",
               { { L"app", k->where }, { L"what", k->what } });
 }
 

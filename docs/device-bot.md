@@ -5,8 +5,8 @@ maintainer asks it to.
 
 ## What happens to a request
 
-1. Someone clicks a device under **No battery info** in the tray menu. The app copies its details and
-   opens the request form; they paste and submit. A `BatteryHub.exe --dump` pasted into an issue works too.
+1. Someone clicks a device under **No battery info** in the menu bar menu. The app copies its details and
+   opens the request form; they paste and submit. A `BatteryHub --dump` pasted into an issue works too.
 2. The bot (`.github/workflows/device-triage.yml`, job `triage`) decides one of:
 
    | Verdict | Meaning |

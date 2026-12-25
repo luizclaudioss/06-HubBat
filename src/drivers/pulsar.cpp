@@ -4,21 +4,21 @@
 // Both dongles are shared with other Pulsar mice (Xlite V4, X3), so on a dongle the mouse gets a
 // generic name. These do not speak the 17-byte report 08 protocol of the Kysona driver.
 // Protocol from github.com/darthsoup/PulsarBattery (Sonix64Protocol.cs / Sonix64Backend.cs) and
-// github.com/bluesceada/pulsar-mouse-linux (drivers/xlite_v4_wireless.py, verified on 5402 with an X3):
+// github.com/bluesceada/pulsar-mouse-ref (drivers/xlite_v4_wireless.py, verified on 5402 with an X3):
 //   Feature report 0, 64-byte packet: [00][category][register][sub][00 ...][sum lo][sum hi],
 //   sum = 16-bit sum of packet bytes 0..61 (little endian in bytes 62..63).
 //   Battery read = 08 81 01. SET_FEATURE, then GET_FEATURE every ~50 ms until the reply echoes the
 //   command: [status][08][81][01][..][..][percent] (packet byte 6, FF = no reading).
 //   Status 01 = answered, 02 = still pending. 05 means "mouse not linked / asleep" in
-//   pulsar-mouse-linux but "pending" in PulsarBattery, so we keep polling on 05 and only treat it as
+//   pulsar-mouse-ref but "pending" in PulsarBattery, so we keep polling on 05 and only treat it as
 //   "mouse off" if it is still the last answer when we give up.
 //   The vendor collection (FFFF:0001) is on interfaces 2 and 3; interface 2 rejects SET_FEATURE, so
 //   higher interfaces are tried first.
 //   On the cable the mouse is charging; 0% from a dongle means the mouse is off or out of range.
-//   On the 1K dongle 5402 two more reads come from PR #164 (Pulsar Fusion2 captures in pulsar-mouse-linux):
+//   On the 1K dongle 5402 two more reads come from PR #164 (Pulsar Fusion2 captures in pulsar-mouse-ref):
 //   08 83 01 -> packet byte 6 = 1 while the mouse is on its charging cable, and 01 84 04 -> bytes 6..9 =
 //   VID / PID (LE) of the paired mouse, used to name it (3710:3401 Xlite v4, 3710:3409 X3).
-//   The 1K dongle has its own exchange (PollOneK below), checked on an Xlite v4, Windows 11:
+//   The 1K dongle has its own exchange (PollOneK below), checked on an Xlite v4, macOS:
 //   - 05 is final there: the mouse is asleep and the request is never answered. It is shown as asleep
 //     (last value dimmed) rather than as switched off.
 //   - A request sent while another is pending on 02 is dropped, and resending them can leave every read
@@ -30,7 +30,7 @@
 // Feinmann FO1 8K (`3710:5404`, issue #3753) uses the same Sonix feature-report
 // battery query `08 81 01` on interface 3 (FFFF:0001, 65/65/65 bytes).
 // Captured and verified on real hardware in
-// github.com/packerlschupfer/pulsar-mouse-linux (drivers/feinmann8k.py).
+// github.com/packerlschupfer/pulsar-mouse-ref (drivers/feinmann8k.py).
 // The similarly named Feinmann F01 Noctua Edition uses a DIFFERENT Nordic protocol.
 // Pulsar PRO Dongle (3710:5405) uses a B4 status request/reply on its 65-byte Generic Desktop
 // collection. USBPcap captures provided in issue #911 show a zeroed B4 output report followed by a B4
@@ -146,7 +146,7 @@ Reply ReadBattery(HidDev& d, int& pct) {
     return Reply::Battery;
 }
 
-// Cabled PIDs the 1K dongle has been seen reporting for the mouse it carries (PR #164, pulsar-mouse-linux).
+// Cabled PIDs the 1K dongle has been seen reporting for the mouse it carries (PR #164, pulsar-mouse-ref).
 const wchar_t* PairedMouseName(USHORT vid, USHORT pid) {
     if (vid != kVid) return nullptr;
     switch (pid) {

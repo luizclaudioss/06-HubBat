@@ -5,14 +5,10 @@
 
 #include "../src/status_json.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include "../src/platform_compat.h"
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 
 #include <atomic>
 #include <cassert>
@@ -26,7 +22,6 @@
 
 namespace {
 
-#ifndef _WIN32
 void RemoveDirRecursive(const std::string& path) {
     DIR* dir = ::opendir(path.c_str());
     if (!dir) {
@@ -45,7 +40,6 @@ void RemoveDirRecursive(const std::string& path) {
     ::closedir(dir);
     ::rmdir(path.c_str());
 }
-#endif
 
 std::string ReadFileUtf8(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -58,17 +52,16 @@ std::string ReadFileUtf8(const std::string& path) {
 }  // namespace
 
 int main() {
-#ifndef _WIN32
     const char* tmpEnv = std::getenv("TMPDIR");
     std::string tmpDir = (tmpEnv && *tmpEnv) ? tmpEnv : "/tmp";
     while (tmpDir.size() > 1 && tmpDir.back() == '/') tmpDir.pop_back();
     const std::string sandbox = tmpDir + "/status_json_concurrency_test_" + std::to_string(::getpid());
     ::mkdir(sandbox.c_str(), 0755);
 
-    const char* origLocal = std::getenv("LOCALAPPDATA");
+    const char* origLocal = std::getenv("HUBBAT_DATA_DIR");
     std::string savedLocal = origLocal ? origLocal : "";
     bool hadLocal = (origLocal != nullptr);
-    ::setenv("LOCALAPPDATA", sandbox.c_str(), 1);
+    ::setenv("HUBBAT_DATA_DIR", sandbox.c_str(), 1);
 
     StatusDevice dev;
     dev.key = L"test:concurrent";
@@ -115,15 +108,14 @@ int main() {
     const int wf = writeFailures.load();
     const int cr = corruptReads.load();
 
-    if (hadLocal) ::setenv("LOCALAPPDATA", savedLocal.c_str(), 1);
-    else ::unsetenv("LOCALAPPDATA");
+    if (hadLocal) ::setenv("HUBBAT_DATA_DIR", savedLocal.c_str(), 1);
+    else ::unsetenv("HUBBAT_DATA_DIR");
     RemoveDirRecursive(sandbox);
 
     if (wf != 0 || cr != 0) {
         std::fprintf(stderr, "FAIL: concurrent WriteStatusSnapshot had writeFailures=%d corruptReads=%d\n", wf, cr);
         return 1;
     }
-#endif
     std::puts("Status JSON concurrency tests passed");
     return 0;
 }

@@ -18,7 +18,7 @@ and read-only queries on the actual mouse. `DeviceDriver.exe` SHA-256:
 `A73DF7F5199712E754864397630A2EAC198D0D238450A09ADE8851D2DA31B50D`.
 
 In that 32-bit executable (image base `00400000`), function VA `00436750` builds
-the status request; `004494F0` sends it through `HidD_SetFeature` and reads the
+the status request; `004494F0` sends it through `SetFeature` and reads the
 feature reply. Status parser `00410C20` extracts the fields below and passes the
 battery and charge fields to the UI. These are virtual addresses, not file offsets.
 No proprietary executable, application code, or resources are included here.

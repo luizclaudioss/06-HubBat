@@ -12,7 +12,7 @@
 // Name = class 02 / op 00, reply payload [n][n bytes UTF-8].
 // A switched-off headset behind a dongle gets a NAK (F3, peer offline) while the dongle stays present.
 // DECT bases are left out: their base answers at 08 too, as the base, with the headset at 10.
-// Protocol from github.com/Watchdog0x/jabridge (cmd/jabridge/jabraApi.go) and HeadsetControl's GNP
+// Protocol from github.com/Watchdog0x/jabridge (cmd/jabridge/jabraApi.go) and reference protocol's GNP
 // driver; verified on a Link 390 (0B0E:2E51) with an Evolve3 75, and on the Evolve3 75's own USB
 // cable (0B0E:2548).
 #include "drivers.h"

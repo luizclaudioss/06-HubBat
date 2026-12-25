@@ -1,5 +1,5 @@
 #pragma once
-// Machine-readable device list, shared by the Windows and Linux entry points.
+// Machine-readable device list for hubbat on macOS.
 //
 // `--json` prints one JSON array of the devices found in a single poll. The
 // fields are deliberately stable so external tools (bar widgets, scripts) can
@@ -38,6 +38,7 @@ inline const char* DeviceKindName(DeviceKind k) {
         case DeviceKind::Keyboard: return "keyboard";
         case DeviceKind::Gamepad:  return "gamepad";
         case DeviceKind::Phone:    return "phone";
+        case DeviceKind::Watch:    return "watch";
         default:                   return "other";
     }
 }
@@ -48,13 +49,16 @@ inline std::string DevicesToJson(const std::vector<DeviceStatus>& list) {
     for (const auto& s : list) {
         if (!first) out += ',';
         first = false;
+        const std::wstring& detailText = !s.detail.empty()
+            ? s.detail
+            : (!s.connected && !s.note.empty() ? s.note : std::wstring{});
         out += "{\"key\":\"" + JsonEscape(WideToUtf8(s.key)) + "\""
                ",\"name\":\"" + JsonEscape(WideToUtf8(s.name)) + "\""
                ",\"via\":\"" + JsonEscape(WideToUtf8(s.via)) + "\""
                ",\"kind\":\"" + DeviceKindName(s.kind) + "\""
                ",\"percent\":" + std::to_string(s.percent) +
                ",\"level\":\"" + JsonEscape(WideToUtf8(s.levelText)) + "\""
-               ",\"detail\":\"" + JsonEscape(WideToUtf8(s.detail)) + "\""
+               ",\"detail\":\"" + JsonEscape(WideToUtf8(detailText)) + "\""
                ",\"charging\":" + (s.charging ? "true" : "false") +
                ",\"asleep\":" + (s.asleep ? "true" : "false") +
                ",\"connected\":" + (s.connected ? "true" : "false") +

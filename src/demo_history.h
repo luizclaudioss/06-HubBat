@@ -42,6 +42,7 @@ inline std::vector<Sample> DemoSamples(const std::wstring& key, int64_t now) {
         {L"coolermaster:demo", 12,  6,  9, 0, DemoTrend::Discharging, 59}, // ~8h
         {L"steam:demo",        50,  8,  8, 0, DemoTrend::Charging,     71},
         {L"bt:demo-plain",    100,  8,  0, 0, DemoTrend::Charging,     83},
+        {L"watch:demo",        76,  8, 12, 0, DemoTrend::Discharging,  41},
     };
 
     const auto found = std::find_if(std::begin(scenarios), std::end(scenarios),

@@ -1,6 +1,6 @@
 #pragma once
 // RAWM (and SADES) mice on Nordic / Panchip receivers, RAWM HUB "Hub Web 2.0" protocol.
-// Kept independent of Win32 so captured frames can be checked without a mouse.
+// Kept independent of platform so captured frames can be checked without a mouse.
 //
 // Source: RAWM HUB web app (https://www.rawmtech.com/hub.html), hub.miracletek.net/hub/js/library.min.js:
 // send_event_query, send_event_ping, read_event, send_client_data, device_receive_data, parse_cmd,

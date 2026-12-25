@@ -1,8 +1,6 @@
 // macOS push-event HID listener built on IOKit (IOHIDManager + IOHIDDevice input callbacks)
 // running on a dedicated CFRunLoop thread with a permanent keepalive source.
 
-#ifdef __APPLE__
-
 #include "../hid_listener.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -109,6 +107,25 @@ std::string NormalizeHex12(const std::string& s) {
 }
 
 IOHIDDeviceRef CreateMatchingHidDevice(const HidColl& target) {
+    if (target.registryId != 0) {
+        CFMutableDictionaryRef match = IORegistryEntryIDMatching(target.registryId);
+        if (match) {
+            io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+            if (svc != IO_OBJECT_NULL) {
+                int64_t vid = 0, pid = 0;
+                GetIntProp(svc, CFSTR(kIOHIDVendorIDKey), vid);
+                GetIntProp(svc, CFSTR(kIOHIDProductIDKey), pid);
+                if ((USHORT)vid == target.vid && (USHORT)pid == target.pid) {
+                    IOHIDDeviceRef dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc);
+                    IOObjectRelease(svc);
+                    if (dev) return dev;
+                } else {
+                    IOObjectRelease(svc);
+                }
+            }
+        }
+    }
+
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iter) != KERN_SUCCESS ||
         iter == IO_OBJECT_NULL) {
@@ -178,26 +195,45 @@ struct HidEventListener::Impl {
     bool initialized = false;
     bool running = false;
     std::atomic<bool> stopping{ false };
+    std::atomic<bool> armed{ false };
     CFRunLoopRef loop = nullptr;
     CFRunLoopSourceRef keepaliveSource = nullptr;
     CFRunLoopSourceRef rescanSource = nullptr;
+    CFRunLoopTimerRef debounceTimer = nullptr;
     IOHIDManagerRef mgr = nullptr;
     std::thread thread;
     std::vector<std::unique_ptr<Reader>> readers;
 
-    static void OnRescanPerform(void* info) {
+    static void OnDebounceTimer(CFRunLoopTimerRef, void* info) {
         auto* self = static_cast<Impl*>(info);
         if (self && !self->stopping.load(std::memory_order_acquire)) self->Reopen();
     }
 
+    static void OnRescanPerform(void* info) {
+        auto* self = static_cast<Impl*>(info);
+        if (!self || self->stopping.load(std::memory_order_acquire) || !self->loop) return;
+        if (self->debounceTimer) {
+            CFRunLoopTimerSetNextFireDate(self->debounceTimer, CFAbsoluteTimeGetCurrent() + 0.25);
+        } else {
+            CFRunLoopTimerContext tctx{};
+            tctx.info = self;
+            self->debounceTimer = CFRunLoopTimerCreate(
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.25, 0, 0, 0, &Impl::OnDebounceTimer, &tctx);
+            if (self->debounceTimer) {
+                CFRunLoopTimerSetTolerance(self->debounceTimer, 0.05);
+                CFRunLoopAddTimer(self->loop, self->debounceTimer, kCFRunLoopDefaultMode);
+            }
+        }
+    }
+
     static void OnDeviceMatched(void* context, IOReturn, void*, IOHIDDeviceRef) {
         auto* self = static_cast<Impl*>(context);
-        if (self && self->owner) self->owner->DevicesChanged();
+        if (self && self->armed.load(std::memory_order_acquire) && self->owner) self->owner->DevicesChanged();
     }
 
     static void OnDeviceRemoved(void* context, IOReturn, void*, IOHIDDeviceRef) {
         auto* self = static_cast<Impl*>(context);
-        if (self && self->owner) self->owner->DevicesChanged();
+        if (self && self->armed.load(std::memory_order_acquire) && self->owner) self->owner->DevicesChanged();
     }
 
     static void OnInputReport(void* context, IOReturn result, void*, IOHIDReportType type,
@@ -326,8 +362,15 @@ struct HidEventListener::Impl {
         }
 
         if (!stopping.load(std::memory_order_acquire)) Reopen();
+        armed.store(true, std::memory_order_release);
         CFRunLoopRun();
 
+        armed.store(false, std::memory_order_release);
+        if (debounceTimer) {
+            CFRunLoopTimerInvalidate(debounceTimer);
+            CFRelease(debounceTimer);
+            debounceTimer = nullptr;
+        }
         CloseAll();
         if (hidMgr) {
             IOHIDManagerRegisterDeviceMatchingCallback(hidMgr, nullptr, nullptr);
@@ -420,4 +463,3 @@ void HidEventListener::DevicesChanged() {
     }
 }
 
-#endif  // __APPLE__

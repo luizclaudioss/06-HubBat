@@ -3,7 +3,7 @@
 ## Scope and hardware validation
 
 Measured on a **ROYUAN `3151:4011`** dongle, product string `ROYUAN MonsGeek 2.4G Wireless
-Keyboard`, paired with a MonsGeek M5W board, on Linux (CachyOS, kernel 7.3.4).
+Keyboard`, paired with a MonsGeek M5W board, on host (host hardware).
 
 `PollRongyuan()` recognises this product ID, but on this firmware its reply layout does not
 hold. The driver reads byte 4 as *keyboard offline*; this dongle sets byte 4 to `1` while the
@@ -33,7 +33,7 @@ collection, so it is the whole interface). The request is a zero-filled 64-byte 
 the command in the first payload byte and its checksum in the eighth:
 
 ```text
-00 F7 00 00 00 00 00 00 08 00 ... 00     (65-byte Windows feature report, report ID 0)
+00 F7 00 00 00 00 00 00 08 00 ... 00     (65-byte the host feature report, report ID 0)
                           ^^ checksum: 0xFF - sum(00 F7 00 00 00 00 00) = 0x08
 ```
 

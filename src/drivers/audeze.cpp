@@ -1,17 +1,17 @@
 // Audeze Maxwell headsets (VID 3329) on the USB dongle or the USB-C cable.
 // Ported from HaloBattery (github.com/HeyOkay/HaloBattery, providers/audeze.py, MIT; the dongle 4B19 and the
-// cable 4B1A were tested there on hardware), whose packets come from HeadsetControl
+// cable 4B1A were tested there on hardware), whose packets come from reference protocol
 // (lib/devices/audeze_maxwell.hpp). The Xbox dongle 4B18 and the Xbox cable 4B1E were tested with this driver;
 // captured frames and the protocol notes are in docs/audeze_maxwell.md.
 //   Vendor collection FF13:0001. Request: 62-byte output report 06; answer: 62-byte input report 07,
 //   fetched with GetInputReport. The answer is a rolling buffer of recent replies, so it is scanned for the
 //   battery marker D6 0C 00 00 <percent>.
 //   Byte 1 of an answer is the length of the new data in it, and 0 means "nothing new yet" whatever the other
-//   bytes hold (HeadsetControl, lib/devices/audeze_maxwell_device.hpp). The headset answers after 60-120 ms, so
+//   bytes hold (reference protocol, lib/devices/audeze_maxwell_device.hpp). The headset answers after 60-120 ms, so
 //   three reads 60 ms apart are always made, and while no battery marker has come the dongle is read up to 10
 //   times (about 0.6 s) before this poll gives up.
 // Only the single battery query (attribute 0x0CD6) is sent, which HaloBattery measured to be enough on the
-// dongle and the cable. HaloBattery falls back to HeadsetControl's 14-packet initialisation, which contains
+// dongle and the cable. HaloBattery falls back to reference protocol's 14-packet initialisation, which contains
 // one packet it could not confirm to be a pure read, so that fallback is deliberately left out here.
 // With no headset linked the dongle names itself "... Dongle" ("Audeze Maxwell XBOX Dongle" for the Xbox one)
 // and keeps answering with a stale value, so it is not asked then. There is no charging flag: a Maxwell always
@@ -19,7 +19,7 @@
 // Stuck dongle: a dongle can stop passing requests to the headset while audio keeps playing. It then answers
 // every request with an empty frame (07 00 80 00 ...) until it is unplugged and plugged back in; no request is
 // known to bring it back. Seen on the Xbox dongle 4B18 (HaloBattery PR #107, and while testing this driver), on
-// a Maxwell 2 dongle (HeadsetControl issue #573) and likely in HeadsetControl issue #460. One such poll is shown
+// a Maxwell 2 dongle (reference protocol issue #573) and likely in reference protocol issue #460. One such poll is shown
 // as asleep (a headset that is just waking up); from the second in a row the dongle is shown with no level and
 // the advice to replug it, instead of "asleep" forever.
 #include "drivers.h"

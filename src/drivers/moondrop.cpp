@@ -44,7 +44,7 @@ bool Query(HidDev& d, BYTE cmd, BYTE payloadLen, std::vector<BYTE>& r) {
     }
 }
 
-// Windows adds &colNN to the path only when the interface has several top-level collections.
+// Multiple top-level collections carry &colNN in the normalized HID path.
 bool IsSingleCollection(const HidColl& c) {
     std::wstring p = c.path;
     for (auto& ch : p) ch = (wchar_t)towlower(ch);
@@ -73,10 +73,7 @@ void PollMoondrop(PollContext& ctx) {
     bool dongleUnlinked = false;
     bool onCable = false;
     for (const HidColl* c : ctx.Find(kVid, kGM01Pro, IsConsumerControl)) {
-#ifndef _WIN32
-        // Keep using the original interface on Linux, whose backend has no Windows HID parser.
         if (c->iface != 3) continue;
-#endif
         if (!CanCarryWalkPlay(*c)) {
             onCable |= c->iface == 3 && IsSingleCollection(*c);
             continue;
@@ -85,9 +82,6 @@ void PollMoondrop(PollContext& ctx) {
         HidDev d;
         std::vector<BYTE> r;
         if (!d.Open(*c)) continue;
-#ifdef _WIN32
-        if (!d.HasInputOutputReport(kReport)) continue;
-#endif
         if (Query(d, kCmdLink, 1, r) && r[4] == 0) {
             dongleUnlinked = true;
             continue;

@@ -8,7 +8,7 @@
 //  * HaloBattery (github.com/HeyOkay/HaloBattery, MIT): providers/skullcandy.py, taken from the Headroom
 //    project (patalbansishashank/Headroom, bin/headroom_race.py, recovered from the Airoha SDK sources
 //    Skull-HQ ships, confirmed on 34F0:5310 and on a Skull-HQ capture of 34F0:3210), and
-//    providers/audeze.py (from HeadsetControl, lib/devices/audeze_maxwell.hpp), which sends the same packet.
+//    providers/audeze.py (from reference protocol, lib/devices/audeze_maxwell.hpp), which sends the same packet.
 //  * Request, output report 06, 62 bytes: 06 07 80 05 5A 03 00 D6 0C 00
 //      [06][frame length][recipient 0x80 = the headset behind the dongle]
 //      [RACE frame 05 5A <u16le len = 3> <u16le opcode 0x0CD6> <role 00 = agent>]
@@ -135,7 +135,7 @@ bool EvisionReadBattery(HidDev& device, DeviceStatus& status) { return ReadCeler
 
 void PollEndorfy(PollContext& ctx) {
     // LIV Plus Wireless on its Compx 2.4 GHz receiver (the USB cable and Bluetooth use
-    // different identities and are left to the generic HID / Windows battery paths).
+    // different identities and are left to the generic HID / the host battery paths).
     if (!ctx.IsClaimed(kLivVid, kLivDongle)) {
         for (const HidColl* c : ctx.Find(kLivVid, kLivDongle, [](const HidColl& c) {
                  return c.page() == 0xFF02 && c.usage() == 0x0002 && c.inLen() >= 17 && c.outLen() >= 17;

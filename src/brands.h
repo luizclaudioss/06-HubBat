@@ -15,14 +15,14 @@ struct BrandColor { unsigned char r, g, b; };
 struct BrandStyle {
     Accent accent;
     const wchar_t* name;  // "SteelSeries" (shown by --list)
-    BrandColor dark;      // on a dark taskbar: the brand colour, brightened only where it is too dark to read
-    BrandColor light;     // on a light taskbar: a deeper shade of the same hue (at least 3:1 contrast)
+    BrandColor dark;      // on a dark menu bar: the brand colour, brightened only where it is too dark to read
+    BrandColor light;     // on a light menu bar: a deeper shade of the same hue (at least 3:1 contrast)
 };
 
 // Every brand with its colours, in enum order (Accent::None first).
 const BrandStyle* AllBrands(int& count);
 const BrandStyle& StyleOf(Accent a);
-BrandColor AccentColor(Accent a, bool lightTaskbar);
+BrandColor AccentColor(Accent a, bool lightAppearance);
 
 // Picks the brand from the driver key ("steelseries:..."), then the USB / Bluetooth vendor id, then the name.
 Accent BrandOf(const DeviceStatus& s);

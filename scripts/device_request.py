@@ -5,7 +5,7 @@
 # A request can be any of the formats the app produces:
 #   - the "No battery info" copy:   Device: ... / Type: ... / IDs 3554:FA09 / HID: if1 FF02:0002 20/20/0, ...
 #   - the in-app request summary:   the same "ifN PAGE:USAGE in/out/feat" entries
-#   - a `BatteryHub.exe --dump`:     rows like "3554:FA09   1  FF02:0002     20  20   0   2.4G Wireless Receiver"
+#   - a `BatteryHub --dump`:     rows like "3554:FA09   1  FF02:0002     20  20   0   2.4G Wireless Receiver"
 #
 # The per-driver rules live in scripts/pid_targets.json, so a new driver table needs no code here.
 import json
@@ -308,12 +308,12 @@ def classify(root, body):
     if listed_in:
         return {**result, "classification": "listed", "labels": labels + ["status:supported"], "comment": (
             f"`{key}` is already in the driver source ({', '.join(listed_in[:3])}). If the app still shows no battery, "
-            "update to the latest release; if it is the latest, attach a `BatteryHub.exe --dump`.")}
+            "update to the latest release; if it is the latest, attach a `BatteryHub --dump`.")}
 
     if not request.collections:
         return {**result, "classification": "needs-info", "labels": labels + ["status:needs-info"], "comment": (
             f"`{key}` came without its HID layout. Paste the text the app copies (tray menu -> \"No battery info\" -> "
-            "your device) or a `BatteryHub.exe --dump`.")}
+            "your device) or a `BatteryHub --dump`.")}
 
     candidates, reasons = [], {}
     for target_name, target in config["targets"].items():
@@ -347,7 +347,7 @@ def classify(root, body):
     if request.vid in wildcard:
         return {**result, "classification": "wildcard", "labels": labels + ["status:supported"], "comment": (
             f"The {wildcard[request.vid]} driver scans every product of vendor id `{request.vid}`, so `{key}` should "
-            "already be read. If it is not, attach a `BatteryHub.exe --dump`.")}
+            "already be read. If it is not, attach a `BatteryHub --dump`.")}
 
     family, how = match_family(read_families(root), request.collections)
     if family:

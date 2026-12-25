@@ -4,7 +4,7 @@
 //    Vendor HID collection on usage page FF32 / usage 0074 (interface 8), 64-byte reports, ID 02:
 //      request: [02][0C][03][00][06][0C][00...]
 //      reply:   [02][0C][len][00][06][handle][percent][...][charging]
-//    (Protocol from Sapd/HeadsetControl logitech_astro_a50.hpp.)
+//    (Protocol from Sapd/reference protocol logitech_astro_a50.hpp.)
 //
 // 2. ASTRO A50 Gen 4 ("Mimas"), A50 Gen 3 ("Europa") and A20 ("Aquarius"), VID 9886:
 //    * Gen 4 base stations: 002C (PlayStation/PC), 002D / 002A (Xbox/PC)
@@ -16,7 +16,7 @@
 //      reply:   [02][status][len][payload...]   (status 02 = OK, 00 = accepted, 01 = error)
 //    cmd 0x54 (headset status) -> payload[0]: bit 0 (0x01) = docked, bit 1 (0x02) = live 2.4 GHz link
 //    cmd 0x7C (battery status) -> payload[0]: bit 7 (0x80) = charging, bits 0..6 = battery % (0..100)
-//    (Protocol from tdryer/eh-fifty, nichtlegacy/AstroBar, Sapd/HeadsetControl logitech_astro_a50_gen4.hpp.)
+//    (Protocol from tdryer/eh-fifty, nichtlegacy/AstroBar, Sapd/reference protocol logitech_astro_a50_gen4.hpp.)
 //
 //    A50 Gen 3 (9886:0015, base TXDP01) answers 0x54 but rejects 0x7C (status 01, "HID_E..." text).
 //    Its battery is in the "current UI" read instead: request [02][72][01][01], reply data is four
@@ -69,7 +69,7 @@ struct CachedState {
 std::map<USHORT, CachedState> g_cache;
 
 // Gen 4 bases declare report ID 02, so the frame [02][cmd] is written as-is. Some Gen 3 base
-// firmware (9886:0015, TXDP01) declares no report ID: Windows then rejects a buffer starting with
+// firmware (9886:0015, TXDP01) declares no report ID: the host then rejects a buffer starting with
 // 02, and the same frame has to be sent behind a 00 report-ID byte. Remember what works per PID.
 enum class Framing { Unknown, ReportId02, NoReportId };
 std::map<USHORT, Framing> g_framing;
@@ -266,7 +266,7 @@ std::wstring DumpAstroFrames() {
         out += head;
         HidDev d;
         if (!d.Open(c)) {
-            out += L"  cannot open (error " + std::to_wstring(GetLastError()) + L"), Astro Command Center running?\n";
+            out += L"  cannot open, Astro Command Center running?\n";
             continue;
         }
         struct Probe { BYTE cmd; std::vector<BYTE> payload; };
@@ -278,7 +278,7 @@ std::wstring DumpAstroFrames() {
                 out += line;
                 d.Flush();
                 if (!d.Write(LegacyFrame(f, p.cmd, p.payload))) {
-                    out += L"write failed (error " + std::to_wstring(GetLastError()) + L")\n";
+                    out += L"write failed\n";
                     continue;
                 }
                 std::vector<BYTE> r;

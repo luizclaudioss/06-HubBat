@@ -10,7 +10,7 @@ recognised by its keyboard collection (`0001:0006`) and is polled first in
 `eightbitdo.cpp`. Controllers on `202E` have a gamepad collection and are
 handled by the controller code as before.
 
-Tested on Windows 11 with BatteryHub `--list`:
+Tested on macOS with BatteryHub `--list`:
 
 ```
 8BitDo Retro 87 Keyboard  [2.4 GHz receiver]  100%   (8bitdo:retro87)

@@ -40,8 +40,8 @@ PollContext Poll(const HidColl& c) {
 }
 }  // namespace
 
-bool HidDev::Open(const HidColl& c) { c_ = c; h_ = reinterpret_cast<HANDLE>(1); overlapped_ = true; return true; }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+bool HidDev::Open(const HidColl& c) { c_ = c; fd_ = 1; return true; }
+void HidDev::Close() { fd_ = -1; }
 void HidDev::Flush() { pending.clear(); }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     writes.push_back(data);

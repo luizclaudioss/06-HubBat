@@ -88,7 +88,7 @@ bool ReadBattery(const HidColl& c, bool vgn, int& percent, bool& charging) {
     return false;
 }
 
-constexpr USHORT kZ87Vid = 0x373B, kZ87Receiver = 0x1012;
+constexpr USHORT kZ87Vid = 0x373B;
 struct Z87Model { USHORT pid; const wchar_t* product; const wchar_t* key; const wchar_t* name; };
 const Z87Model kZ87Models[] = {
     { 0x1012, L"ATK Z87 Dongle", L"atk_keyboard:1012", L"ATK Z87" },

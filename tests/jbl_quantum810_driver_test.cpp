@@ -1,5 +1,5 @@
 // Exercise the JBL driver for the Quantum 810 Wireless dongle (0ECB:2069) with a simulated HID transport; no hardware
-// access. The 810 answers the HIDV1 GET 68 / GET 49 feature reports on interface 5 (Windows dump of a real dongle:
+// access. The 810 answers the HIDV1 GET 68 / GET 49 feature reports on interface 5 (the host dump of a real dongle:
 // one HID collection, MI_05 FF13:0001, input 2 / output 62 / feature 64). Only read requests may be sent, and the
 // other JBL models must keep their exact matching.
 #include "../src/drivers/drivers.h"
@@ -19,7 +19,7 @@ std::vector<BYTE> getFeatureIds;             // every GetFeatureByte report id
 int writes = 0, opens = 0, writableProbes = 0;
 bool openedReadOnly = false;
 
-// Default: the 810's collection exactly as `BatteryHub.exe --dump` lists it.
+// Default: the 810's collection exactly as `BatteryHub --dump` lists it.
 HidColl Collection(int iface = 5, USHORT page = 0xFF13, USHORT usage = 0x0001, USHORT feat = 64, USHORT pid = 0x2069) {
     HidColl c;
     c.path = L"jbl";
@@ -52,11 +52,10 @@ Behaviour Answers(BYTE percent, BYTE link = 1) {
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     openedReadOnly = false;
     ++opens;
     return true;
@@ -66,7 +65,7 @@ bool HidDev::OpenReadOnly(const HidColl& c) {
     openedReadOnly = true;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 void HidDev::Flush() {}
 bool HidDev::Write(const std::vector<BYTE>&, int) { ++writes; return true; }
 int HidDev::Read(std::vector<BYTE>&, int) { return -1; }

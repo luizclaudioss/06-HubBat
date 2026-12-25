@@ -2,14 +2,14 @@
 // vendor collection FF01:0020: PULSE 3D (CFI-ZWH1) on 054C:0D5E, Gold wireless headset (CUHYA-0080) on
 // 12BA:0035 and Platinum wireless headset on 12BA:0050.
 //
-// Protocol from HeadsetControl (lib/devices/sony_pulse_3d.hpp) for the PULSE 3D and from
+// Protocol from reference protocol (lib/devices/sony_pulse_3d.hpp) for the PULSE 3D and from
 // hid-playstation-headset (counter185, GPL-2.0, README) for the Gold / Platinum receivers (the Gold's collection
 // and reports were checked on a CUHYA-0080). The dongle never answers a query; it pushes B0 only
 // when something changes (power, a button, volume, the charger, a battery step about hourly):
 //
 //   B0 VV CC LL FF .. 11 00   LL = 0..100, or 0x80 while charging; FF bit 0x08 = headset connected
 //
-// Windows drops input reports that arrive while no handle is open, so one small thread per dongle keeps
+// the host drops input reports that arrive while no handle is open, so one small thread per dongle keeps
 // the collection open read-only and records each status; polls only read what it recorded. The thread
 // ends when the dongle is gone or no poll has seen it for two minutes. Nothing is ever sent; at start the
 // current input report B0 is asked for once over the control pipe (a read).

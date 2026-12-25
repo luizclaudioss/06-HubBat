@@ -1,9 +1,9 @@
 #pragma once
 // Battery estimate for the Logitech G435 on its Jieli LIGHTSPEED receiver (4C4A:4155), which has no
-// readable battery level (PR #632). The headset's real level is only known over Bluetooth (Windows keeps
+// readable battery level (PR #632). The headset's real level is only known over Bluetooth (the host keeps
 // the Hands-Free battery level of the paired G435). That reading is the reference; while the headset is
 // in use over the receiver, the estimate drops by a discharge rate learned from successive Bluetooth
-// readings. Plain C++ so it can be tested without Windows.
+// readings. Plain C++ so it can be tested without the host.
 #include <algorithm>
 #include <cstdint>
 

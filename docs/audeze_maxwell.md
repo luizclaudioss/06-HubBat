@@ -17,8 +17,8 @@ product IDs:
 Cable IDs are read first: a headset on its cable and on the dongle at once is
 one device, shown once, as charging.
 
-The Xbox dongle was tested on Windows 11 (build 26300) with an Audeze Maxwell
-for Xbox Series X|S, headset on and playing audio. Windows lists the USB device
+The Xbox dongle was tested on macOS (build 26300) with an Audeze Maxwell
+for Xbox Series X|S, headset on and playing audio. the host lists the USB device
 as `Audeze Maxwell XBOX Dongle`; with the headset linked, its three HID
 collections (`000C:0001`, `FF13:0001` and `000B:0005`, all on interface 0)
 report the product name `Audeze Maxwell HID`.
@@ -87,7 +87,7 @@ measured on the PC model.
 
 ## Protocol
 
-Sources: HaloBattery (`providers/audeze.py`, MIT) and HeadsetControl
+Sources: HaloBattery (`providers/audeze.py`, MIT) and reference protocol
 (`lib/devices/audeze_maxwell_device.hpp`).
 
 The request is the single battery query, a zero-padded 62-byte output report:
@@ -162,9 +162,9 @@ It then answers every request with an empty frame:
 
 Nothing sent to the dongle is known to bring it back. Unplugging it for a few
 seconds and plugging it back in does. It has been reported on the Xbox dongle
-`4B18` (HaloBattery PR #107), on a Maxwell 2 dongle (HeadsetControl issue #573,
+`4B18` (HaloBattery PR #107), on a Maxwell 2 dongle (reference protocol issue #573,
 which also shows that a routing-byte sweep and longer waits do not help), and
-probably in HeadsetControl issue #460.
+probably in reference protocol issue #460.
 
 The driver counts polls in a row in which the dongle sent only empty frames. A
 single one is shown as asleep, since a headset that is just waking up looks the

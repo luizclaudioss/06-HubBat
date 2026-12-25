@@ -50,19 +50,10 @@ bool HidDev::GetFeature(BYTE, std::vector<BYTE>&) { return false; }
 bool HidDev::Open(const HidColl& c) {
     if (!openOk) return false;
     c_ = c;
-#ifdef _WIN32
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
-#else
     fd_ = 1;
-#endif
     return true;
 }
-#ifdef _WIN32
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
-#else
 void HidDev::Close() { fd_ = -1; }
-#endif
 void HidDev::Flush() {}
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     writes.push_back(data);

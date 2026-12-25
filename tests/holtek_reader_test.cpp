@@ -53,7 +53,7 @@ void Reset() {
 
 }  // namespace
 
-// Stand-ins for the Win32 HID transport.
+// Stand-ins for the platform HID transport.
 bool HidDev::Open(const HidColl& collection) {
     c_ = collection;
     return true;

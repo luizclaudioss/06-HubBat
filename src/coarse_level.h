@@ -1,21 +1,20 @@
 #pragma once
-// Which Xbox-protocol pads report a real battery percentage, and how XInput's coarse levels are shown.
-// Pure logic, no Windows calls, so it can be tested without a controller.
+// Which Xbox-protocol pads report a real battery percentage, and how coarse levels are shown.
+// Pure logic so it can be tested without a controller.
 #include <cstdint>
 #include <string>
 
 namespace coarse_level {
 
-// Xbox 360 (XUSB) pads only know four battery levels. Many third-party pads in XInput mode (Flydigi Dune
+// Xbox 360 (XUSB) pads only know four battery levels. Many third-party pads in gamepad mode (Flydigi Dune
 // Fox / Direwolf 3, 8BitDo, GameSir) present themselves as a wired Xbox 360 pad, 045E:028E, or come
-// through the Xbox 360 wireless receiver (045E:0719, 02A1). For these, Windows.Gaming.Input's battery
-// report holds no measurement (a Flydigi showed a constant 100%), so they are left to the XInput
-// fallback, which shows the level as text.
+// through the Xbox 360 wireless receiver (045E:0719, 02A1). Their battery report holds no
+// measurement, so they fall back to coarse text levels.
 inline bool IsXusbPad(std::uint16_t vid, std::uint16_t pid) {
     return vid == 0x045E && (pid == 0x028E || pid == 0x0719 || pid == 0x02A1);
 }
 
-// Vendors whose controllers report a real battery through Windows.Gaming.Input: Microsoft's own
+// Vendors whose controllers report a real battery through the Xbox gaming input API: Microsoft's own
 // Xbox One / Series pads, GameSir in Xbox (GIP) mode (e.g. G7 Pro on its receiver, 3537:105E), and
 // 8BitDo's Xbox-licensed Ultimate 3 Controller for Xbox (2DC8:2072, whose receiver has no HID interface).
 inline bool WgiHasRealBattery(std::uint16_t vid, std::uint16_t pid) {
@@ -28,7 +27,7 @@ struct Coarse {
     const wchar_t* text;
 };
 
-// XInput BATTERY_LEVEL_EMPTY / LOW / MEDIUM / FULL (0..3).
+// gamepad BATTERY_LEVEL_EMPTY / LOW / MEDIUM / FULL (0..3).
 inline Coarse FromXInput(std::uint8_t level) {
     switch (level) {
     case 0: return { 5, L"Empty" };

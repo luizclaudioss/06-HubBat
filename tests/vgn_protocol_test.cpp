@@ -1,4 +1,4 @@
-// Frame-level checks for the VGN battery decoders. No hardware, no Win32: the captured replies
+// Frame-level checks for the VGN battery decoders. No hardware, no platform: the captured replies
 // come from the request/reply layouts in VGN's own HUB client.
 #include "../src/drivers/vgn_protocol.h"
 

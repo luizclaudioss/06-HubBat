@@ -31,14 +31,14 @@ std::vector<BYTE> Status(bool active, BYTE percent, bool charging) {
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::OpenReadOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
     assert(timeoutMs > 0 && timeoutMs <= 5000);
     auto& queue = reports[c_.path];

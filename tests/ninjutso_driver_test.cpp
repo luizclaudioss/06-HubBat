@@ -85,11 +85,11 @@ PollContext PollTenRun(std::deque<std::vector<BYTE>> data, HidColl c = TenColl()
 
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return openOk;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::SetFeature(const std::vector<BYTE>& data) {
     if (c_.vid == 0x093A) {
         CHECK(data.size() == 16);

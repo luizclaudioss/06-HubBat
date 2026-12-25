@@ -39,7 +39,7 @@
 //   * Compx and Semico skip products their vendor's software assigns to another protocol
 //     (kysona_not_compx.h);
 //   * a product that never answered is asked less and less often, and one that answered a family is
-//     asked with that family only (autodetect::Memory, kept in %LOCALAPPDATA%\WirelessBattery\autodetect2.tsv).
+//     asked with that family only (autodetect::Memory, kept in ~/Library/Application Support/hubbat/autodetect2.tsv).
 #include "drivers.h"
 #include "autodetect_policy.h"
 #include "family_readers.h"
@@ -47,18 +47,16 @@
 #include "kysona_not_compx.h"
 
 #include <atomic>
-#include <cstring>
-#include <cwctype>
-#include <ctime>
-#include <set>
-#include <vector>
-#ifndef _WIN32
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <cwctype>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
-#endif
+#include <vector>
 
 namespace {
 
@@ -345,41 +343,6 @@ const std::vector<FamilySpec> kFamilies = {
     { L"ATK Holtek", "holtek", DeviceKind::Mouse, IsHoltekLayout, ReadHoltek, nullptr },
 };
 
-#ifdef _WIN32
-std::wstring MemoryPath() {
-    wchar_t appdata[MAX_PATH] = {};
-    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
-    if (!length || length >= MAX_PATH) return {};
-    std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
-    CreateDirectoryW(folder.c_str(), nullptr);
-    return folder + L"\\autodetect2.tsv";
-}
-
-void LoadMemory(autodetect::Memory& memory) {
-    std::wstring path = MemoryPath();
-    if (path.empty()) return;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    std::string text;
-    char buffer[4096];
-    DWORD bytesRead = 0;
-    while (ReadFile(file, buffer, sizeof(buffer), &bytesRead, nullptr) && bytesRead) text.append(buffer, bytesRead);
-    CloseHandle(file);
-    memory.Parse(text);
-}
-
-void SaveMemory(autodetect::Memory& memory) {
-    std::wstring path = MemoryPath();
-    if (path.empty()) return;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    const std::string text = memory.Serialize();
-    DWORD written = 0;
-    WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr);
-    CloseHandle(file);
-    memory.Saved();
-}
-#else
 void CreateDirRecursive(const std::string& dir) {
     if (dir.empty()) return;
     for (size_t i = 1; i < dir.size(); ++i) {
@@ -392,22 +355,14 @@ void CreateDirRecursive(const std::string& dir) {
 
 std::string MemoryPath() {
     std::string base;
-    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local) {
-        base = local;
-    } else {
-#ifdef __APPLE__
-        if (const char* home = std::getenv("HOME"); home && *home)
-            base = std::string(home) + "/Library/Application Support";
-#else
-        if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
-            base = xdg;
-        else if (const char* home = std::getenv("HOME"); home && *home)
-            base = std::string(home) + "/.local/share";
-#endif
+    if (const char* dataDir = std::getenv("HUBBAT_DATA_DIR"); dataDir && *dataDir) {
+        base = dataDir;
+    } else if (const char* home = std::getenv("HOME"); home && *home) {
+        base = std::string(home) + "/Library/Application Support";
     }
     if (base.empty()) return {};
     while (base.size() > 1 && base.back() == '/') base.pop_back();
-    std::string folder = base + "/WirelessBattery";
+    std::string folder = base + "/hubbat";
     CreateDirRecursive(folder);
     return folder + "/autodetect2.tsv";
 }
@@ -434,7 +389,6 @@ void SaveMemory(autodetect::Memory& memory) {
     file.flush();
     if (file.good()) memory.Saved();
 }
-#endif
 
 std::atomic<bool> g_autoDetectEnabled{ false };
 

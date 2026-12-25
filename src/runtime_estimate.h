@@ -74,7 +74,7 @@ inline RuntimeEstimate EstimateRuntime(const std::vector<Sample>& input, int64_t
     return out;
 }
 
-// Compact badge for the taskbar; the ~ prefix differentiates a prediction from a measured percentage.
+// Compact badge for the menu bar; the ~ prefix differentiates a prediction from a measured percentage.
 // Return an empty string for any non-ready forecast, allowing a safe % fallback.
 inline std::wstring CompactRuntimeText(const RuntimeEstimate& forecast) {
     if (forecast.state != RuntimeState::Ready ||

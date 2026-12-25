@@ -1,6 +1,6 @@
 #pragma once
-// Short captions that tell apart devices of the same kind in the taskbar widget (two mice, two
-// controllers...), which are otherwise drawn with the same icon. Pure string logic, no Windows calls.
+// Short captions that tell apart devices of the same kind in the menu bar widget (two mice, two
+// controllers...), which are otherwise drawn with the same icon. Pure string logic, no platform calls.
 #include <string>
 #include <vector>
 

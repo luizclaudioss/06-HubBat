@@ -166,7 +166,7 @@ void AddOnce(PollContext& ctx, std::vector<std::wstring>& seen, const DeviceStat
 void PollOmni(PollContext& ctx, std::vector<std::wstring>& seen) {
     if (ctx.IsClaimed(0x0B05, 0x1ACE)) return;
     // Container IDs alone can be shared by unrelated USB devices. For this interface,
-    // the Windows HID path's device instance (without the collection-specific suffix)
+    // the the host HID path's device instance (without the collection-specific suffix)
     // distinguishes physical receivers, even when VID/PID are identical.
     auto receiverKey = [](std::wstring path) -> std::wstring {
         for (auto& ch : path) ch = towlower(ch);

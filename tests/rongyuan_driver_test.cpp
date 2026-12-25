@@ -59,11 +59,11 @@ bool AllZeroFrom(const std::vector<BYTE>& d, size_t from) {
 
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 
 bool HidDev::SetFeature(const std::vector<BYTE>& d) {
     assert(d.size() == 65 && d[0] == 0x00);

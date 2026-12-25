@@ -12,7 +12,7 @@
 //   payload[3] & 0x0F = link mode (1 = the mouse is linked through this receiver)
 // While the mouse sleeps the receiver keeps answering, but reports 0 for the level. A powered mouse
 // is never at 0%, so 0 is treated as a missing reading: the last value is kept, dimmed, until a
-// plausible level arrives. (Before this check the taskbar showed 0% for a mouse that still worked.)
+// plausible level arrives. (Before this check the menu bar showed 0% for a mouse that still worked.)
 #include "drivers.h"
 
 namespace {
@@ -44,7 +44,7 @@ bool ReadBattery(const HidColl& c, int& percent, bool& charging, bool& full) {
         if (n < 6 || r[0] != kReplyHeader || r[1] != kGetDeviceStatus) continue;
         const int len = r[2];
         if (len < 2 || n < 4 + len) continue;
-        // Symptom: the taskbar showed 0% for a mouse that still worked. Cause: while the mouse
+        // Symptom: the menu bar showed 0% for a mouse that still worked. Cause: while the mouse
         // sleeps the receiver answers 0 for the level. A mouse in use is never at 0% (it would have
         // shut down already), so skip that reading and keep the last one, dimmed, instead of 0.
         if (r[4] > 1 || r[5] == 0 || r[5] > 100) continue;  // charging flag or level not plausible

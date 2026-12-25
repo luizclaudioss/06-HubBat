@@ -1,6 +1,6 @@
 // GameSir Tarantula Pro / NovaPro (Super Nova, T4NPro) — battery over the SAPJoy "device info" frame.
 //
-// These pads show up as a wired Xbox controller to XInput, so the level is read from their vendor
+// These pads show up as a wired Xbox controller to gamepad, so the level is read from their vendor
 // collection (usage page 0xFFA0, output report 0x07 / 32 bytes, input report 0x06 / 64 bytes, no
 // feature channel) with the read-only GetDeviceInfo query GameSir's own client sends:
 //   Request: 07 03 0A 01, zero padded to 32 bytes

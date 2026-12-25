@@ -32,7 +32,7 @@ MAX_DESCRIPTION = 3800  # Discord allows 4096 per embed; keep room for the foote
 # Files that are not part of the app: a change that only touches these is not announced.
 NON_APP = re.compile(r"^(README\.md|CONTRIBUTING\.md|LICENSE|docs/|\.github/|scripts/|tests/|\.git)")
 DEVICE_TITLE = re.compile(r"\b(add(s|ed)?|support(s|ed)?|read(s)?)\b", re.I)
-NOT_DEVICE_TITLE = re.compile(r"\b(widget|menu|taskbar|tray|readme|translation|ui|option|setting|freeze|order)\b", re.I)
+NOT_DEVICE_TITLE = re.compile(r"\b(widget|menu|menubar|readme|translation|ui|option|setting|freeze|order)\b", re.I)
 
 
 def git(*args):

@@ -1,4 +1,4 @@
-// Checks the short captions used to tell apart devices of the same kind in the taskbar widget.
+// Checks the short captions used to tell apart devices of the same kind in the menu bar widget.
 #include <cstdio>
 
 #include "../src/labels.h"

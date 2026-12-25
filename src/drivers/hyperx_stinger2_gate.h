@@ -4,7 +4,7 @@
 // receiver whenever the poll loop asked: on every refresh, again 250 ms later when a reading was missing, and
 // every few seconds after a USB arrival or resume, right while the receiver was pairing. This gate keeps
 // every query round at least kMinGapMs apart, gives a newly plugged receiver kSettleMs before the first
-// query, and backs off after failed rounds. Plain C++ so it can be tested without Windows.
+// query, and backs off after failed rounds. Plain C++ so it can be tested without the host.
 #include <algorithm>
 #include <cstdint>
 

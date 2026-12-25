@@ -1,6 +1,6 @@
 // macOS HID backend for the shared vendor drivers, built directly on Apple IOKit.
 //
-// Report-buffer conventions match Windows HIDP_CAPS / hidapi:
+// Report-buffer conventions match HIDP_CAPS / hidapi (leading report ID byte when non-zero):
 //   * EnumHid() splits each IOHIDDevice's ReportDescriptor into top-level Application Collections
 //     and adds +1 byte for the report ID on every non-zero report direction.
 //   * Write / SetFeature: data[0] is the report ID (0 when unnumbered), zero-padded to report len.
@@ -8,8 +8,6 @@
 //     report ID at data[0].
 //   * GetFeature / GetInputReport: out[0] is always the requested reportId (payload shifted right by
 //     1 if macOS omitted the report ID byte for reportId != 0).
-
-#ifdef __APPLE__
 
 #include "../hid.h"
 
@@ -215,7 +213,7 @@ uint32_t ItemData(const uint8_t* p, int n) {
 void FinalizeCollection(ReportInfo& r, const ReportBits& bits) {
     for (const auto& [id, arr] : bits) {
         (void)id;
-        // Drivers in src/drivers/ expect Windows HIDP_CAPS lengths (+1 byte for report ID,
+        // Drivers in src/drivers/ expect HIDP_CAPS lengths (+1 byte for report ID,
         // including 0 when unnumbered) whenever a report direction has > 0 bits.
         if (arr[0] > 0) r.in = std::max(r.in, (arr[0] + 7) / 8 + 1);
         if (arr[1] > 0) r.out = std::max(r.out, (arr[1] + 7) / 8 + 1);
@@ -388,6 +386,9 @@ std::vector<HidColl> BuildCollectionsForService(io_service_t svc) {
     std::string hwBase = "vid_" + Hex4Utf8((USHORT)vid) + "&pid_" + Hex4Utf8((USHORT)pid);
     if (!isBt && iface >= 0) hwBase += "&mi_" + Hex2Utf8(iface);
 
+    uint64_t regId = 0;
+    IORegistryEntryGetRegistryEntryID(svc, &regId);
+
     for (size_t idx = 0; idx < infos.size(); ++idx) {
         const ReportInfo& info = infos[idx];
         HidColl col;
@@ -395,6 +396,7 @@ std::vector<HidColl> BuildCollectionsForService(io_service_t svc) {
         col.pid = (USHORT)pid;
         col.version = (USHORT)version;
         col.iface = iface;
+        col.registryId = regId;
         col.product = wProduct;
         col.caps.UsagePage = info.usagePage;
         col.caps.Usage = info.usage;
@@ -553,6 +555,26 @@ std::shared_ptr<MacHidSession> AcquireSession(void* impl) {
 }
 
 IOHIDDeviceRef FindAndCreateDevice(const HidColl& target) {
+    // O(1) fast path using IORegistry entry ID when populated by EnumHid().
+    if (target.registryId != 0) {
+        CFMutableDictionaryRef match = IORegistryEntryIDMatching(target.registryId);
+        if (match) {
+            io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+            if (svc != IO_OBJECT_NULL) {
+                int64_t vid = 0, pid = 0;
+                GetIntProp(svc, CFSTR(kIOHIDVendorIDKey), vid);
+                GetIntProp(svc, CFSTR(kIOHIDProductIDKey), pid);
+                if ((USHORT)vid == target.vid && (USHORT)pid == target.pid) {
+                    IOHIDDeviceRef dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc);
+                    IOObjectRelease(svc);
+                    if (dev) return dev;
+                } else {
+                    IOObjectRelease(svc);
+                }
+            }
+        }
+    }
+
     io_iterator_t iter = IO_OBJECT_NULL;
     kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iter);
     if (kr != KERN_SUCCESS || iter == IO_OBJECT_NULL) return nullptr;
@@ -963,4 +985,3 @@ std::wstring DumpMacosExtras() {
     return out.str();
 }
 
-#endif  // __APPLE__

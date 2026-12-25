@@ -16,7 +16,7 @@
 // github.com/S1berla/vxe-r1-pro-max-battery, github.com/orcunturkol/BatteryTray (PR #1) and
 // HeyOkay/HaloBattery issue #273 (verified on F505). The R1 Pro cable 373B:1272 is from issue #364; the
 // R1 SE+ receiver 373B:1085 / cable 3554:F58F pair is from a user's --dump taken while charging.
-// Reference: Linux drivers/hid/hid-kysona.c (Lode Willems) and the hid-pulsar patch discussion;
+// Reference: host drivers/hid/hid-kysona.c (Lode Willems) and the hid-pulsar patch discussion;
 // Redragon ids from github.com/EliottV17/redragon-battery-omarchy and github.com/pingpingjinping/g49-web-control.
 // The older dual-mode M913 on the Areson 25A7:FA07 / FA08 receiver is handled by areson.cpp.
 #include "drivers.h"

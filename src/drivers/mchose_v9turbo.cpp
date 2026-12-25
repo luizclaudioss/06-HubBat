@@ -26,7 +26,6 @@ constexpr USHORT kPidV9TurboHeadset = 0x6009;
 constexpr USHORT kPidV9Turbo = 0x600D;
 constexpr BYTE kReportId = 0x55;
 constexpr BYTE kReadBattery = 0x65;
-constexpr BYTE kStateDischarge = 2;
 constexpr BYTE kStateCharging = 3;
 constexpr BYTE kStateFull = 4;
 constexpr BYTE kStateSleep = 26;

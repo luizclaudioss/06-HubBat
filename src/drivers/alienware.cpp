@@ -15,7 +15,7 @@
 //  * About 1 query in 100 is dropped and never answered (measured: none of those answered within 3 s),
 //    so the query is resent; Command Center likewise retries. A headset that still does not answer is
 //    left out of the results so the tray keeps its last level for graceSec instead of flickering.
-// In Bluetooth mode (413C:A514) Windows keeps the level itself, so PollBluetooth covers it.
+// In Bluetooth mode (413C:A514) the host keeps the level itself, so PollBluetooth covers it.
 #include "drivers.h"
 
 #include <algorithm>

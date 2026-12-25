@@ -1,7 +1,6 @@
-#ifdef __APPLE__
-
 #import "audio_macos.h"
 #include "bt_profiler_parse.h"
+#include "poll_cache.h"
 #include "../drivers/drivers.h"
 #include "../drivers/airpods_protocol.h"
 #include "../drivers/armorx_trend.h"
@@ -288,32 +287,112 @@ void ExtractSdpPnPIds(IOBluetoothDevice* dev, uint16_t& vid, uint16_t& pid) {
     if (pNum) pid = (uint16_t)[pNum unsignedIntValue];
 }
 
-std::vector<PairedBtInfo> GetPairedBtDevices(bool connectedOnly = false) {
-    std::vector<PairedBtInfo> out;
-    if (!IsBluetoothRadioReady()) return out;
-    @autoreleasepool {
-        @try {
-            NSArray* list = [IOBluetoothDevice pairedDevices];
-            for (id item in list) {
-                if (![item isKindOfClass:[IOBluetoothDevice class]]) continue;
-                IOBluetoothDevice* dev = (IOBluetoothDevice*)item;
-                bool conn = [dev isConnected] == YES;
-                if (connectedOnly && !conn) continue;
-                uint64_t addr = DeviceAddrU64(dev);
-                if (!addr) continue;
-                PairedBtInfo info;
-                info.addr = addr;
-                info.addrHexUpper = FormatMac12Upper(addr);
-                info.addrHexLower = FormatMac12Lower(addr);
-                info.name = NsToWide(dev.name);
-                info.connected = conn;
-                info.classOfDevice = (uint32_t)dev.classOfDevice;
-                info.device = dev;
-                ExtractSdpPnPIds(dev, info.vid, info.pid);
-                out.push_back(std::move(info));
-            }
-        } @catch (NSException*) {
+struct IoRegBtBattery;
+
+// Per-poll snapshot cache and static SDP PnP ID cache to avoid redundant IOBluetooth/IORegistry/USB walks.
+struct BtPollCycleCache {
+    bool active = false;
+    bool hasPaired = false;
+    std::vector<PairedBtInfo> pairedAll;
+    bool hasIoReg = false;
+    std::vector<IoRegBtBattery> ioRegBatteries;
+    bool hasUsbSet = false;
+    std::set<uint32_t> usbVidPids;
+};
+
+std::mutex g_pollCycleMu;
+BtPollCycleCache g_pollCycle;
+std::mutex g_sdpPnpMu;
+std::map<uint64_t, std::pair<uint16_t, uint16_t>> g_sdpPnpCache;
+
+std::mutex g_spCacheMu;
+macos_eff::TtlCache<std::vector<bt_profiler::SpBtDevice>> g_spBtCache;
+
+std::string MakeAddrsCacheKey(const std::vector<uint64_t>& addrs) {
+    std::string key;
+    key.reserve(addrs.size() * 13);
+    for (uint64_t a : addrs) {
+        char buf[20];
+        std::snprintf(buf, sizeof(buf), "%llx,", (unsigned long long)a);
+        key += buf;
+    }
+    return key;
+}
+
+void ExtractSdpPnPIdsCached(IOBluetoothDevice* dev, uint64_t addr, uint16_t& vid, uint16_t& pid) {
+    {
+        std::lock_guard<std::mutex> lk(g_sdpPnpMu);
+        auto it = g_sdpPnpCache.find(addr);
+        if (it != g_sdpPnpCache.end()) {
+            vid = it->second.first;
+            pid = it->second.second;
+            return;
         }
+    }
+    uint16_t v = 0, p = 0;
+    ExtractSdpPnPIds(dev, v, p);
+    {
+        std::lock_guard<std::mutex> lk(g_sdpPnpMu);
+        g_sdpPnpCache[addr] = { v, p };
+    }
+    vid = v;
+    pid = p;
+}
+
+std::vector<PairedBtInfo> GetPairedBtDevices(bool connectedOnly = false) {
+    if (!IsBluetoothRadioReady()) return {};
+    std::vector<PairedBtInfo> all;
+    bool usedCache = false;
+    {
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active && g_pollCycle.hasPaired) {
+            all = g_pollCycle.pairedAll;
+            usedCache = true;
+        }
+    }
+    if (!usedCache) {
+        std::set<uint64_t> liveAddrs;
+        @autoreleasepool {
+            @try {
+                NSArray* list = [IOBluetoothDevice pairedDevices];
+                for (id item in list) {
+                    if (![item isKindOfClass:[IOBluetoothDevice class]]) continue;
+                    IOBluetoothDevice* dev = (IOBluetoothDevice*)item;
+                    uint64_t addr = DeviceAddrU64(dev);
+                    if (!addr) continue;
+                    liveAddrs.insert(addr);
+                    PairedBtInfo info;
+                    info.addr = addr;
+                    info.addrHexUpper = FormatMac12Upper(addr);
+                    info.addrHexLower = FormatMac12Lower(addr);
+                    info.name = NsToWide(dev.name);
+                    info.connected = [dev isConnected] == YES;
+                    info.classOfDevice = (uint32_t)dev.classOfDevice;
+                    info.device = dev;
+                    ExtractSdpPnPIdsCached(dev, addr, info.vid, info.pid);
+                    all.push_back(std::move(info));
+                }
+            } @catch (NSException*) {
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_sdpPnpMu);
+            for (auto it = g_sdpPnpCache.begin(); it != g_sdpPnpCache.end();) {
+                if (liveAddrs.count(it->first) == 0) it = g_sdpPnpCache.erase(it);
+                else ++it;
+            }
+        }
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active) {
+            g_pollCycle.pairedAll = all;
+            g_pollCycle.hasPaired = true;
+        }
+    }
+    if (!connectedOnly) return all;
+    std::vector<PairedBtInfo> out;
+    out.reserve(all.size());
+    for (auto& info : all) {
+        if (info.connected) out.push_back(std::move(info));
     }
     return out;
 }
@@ -414,7 +493,7 @@ uint64_t ExtractAddrFromIoEntry(io_registry_entry_t entry) {
     return 0;
 }
 
-std::vector<IoRegBtBattery> ScanIoRegistryBtBatteries() {
+std::vector<IoRegBtBattery> ScanIoRegistryBtBatteriesUncached() {
     std::vector<IoRegBtBattery> out;
     std::set<uint64_t> seenRegIds;
 
@@ -545,20 +624,33 @@ bt_profiler::SanitizedBtBattery ReadIoBluetoothDeviceBattery(IOBluetoothDevice* 
     return bt_profiler::SanitizeGenericLevels(single, left, right, box, false);
 }
 
+std::vector<IoRegBtBattery> ScanIoRegistryBtBatteries() {
+    {
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active && g_pollCycle.hasIoReg) {
+            return g_pollCycle.ioRegBatteries;
+        }
+    }
+    std::vector<IoRegBtBattery> result = ScanIoRegistryBtBatteriesUncached();
+    {
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active) {
+            g_pollCycle.ioRegBatteries = result;
+            g_pollCycle.hasIoReg = true;
+        }
+    }
+    return result;
+}
+
 std::vector<bt_profiler::SpBtDevice> QuerySpBluetoothDevicesCached(
     const std::vector<uint64_t>& connectedAddrs) {
-    static std::mutex s_mu;
-    static std::vector<uint64_t> s_lastAddrs;
-    static std::vector<bt_profiler::SpBtDevice> s_lastDevices;
-    static ULONGLONG s_lastAttempt = 0;
-    static bool s_lastOk = false;
-
     const ULONGLONG now = GetTickCount64();
+    const std::string cacheKey = MakeAddrsCacheKey(connectedAddrs);
     {
-        std::lock_guard<std::mutex> lk(s_mu);
-        const ULONGLONG ttl = s_lastOk ? 25000ULL : 15000ULL;
-        if (s_lastAttempt != 0 && connectedAddrs == s_lastAddrs && now - s_lastAttempt < ttl) {
-            return s_lastDevices;
+        std::lock_guard<std::mutex> lk(g_spCacheMu);
+        std::vector<bt_profiler::SpBtDevice> hit;
+        if (g_spBtCache.TryGet(cacheKey, now, hit)) {
+            return hit;
         }
     }
 
@@ -621,16 +713,10 @@ std::vector<bt_profiler::SpBtDevice> QuerySpBluetoothDevicesCached(
         }
     }
 
-    std::lock_guard<std::mutex> lk(s_mu);
-    s_lastAttempt = GetTickCount64();
-    s_lastAddrs = connectedAddrs;
-    s_lastOk = ok;
-    if (ok) {
-        s_lastDevices = devices;
-    } else {
-        s_lastDevices.clear();
-    }
-    return s_lastDevices;
+    std::lock_guard<std::mutex> lk(g_spCacheMu);
+    const ULONGLONG ttl = ok ? 55000ULL : 20000ULL;
+    g_spBtCache.Store(cacheKey, ok ? devices : std::vector<bt_profiler::SpBtDevice>{}, GetTickCount64(), ttl);
+    return devices;
 }
 
 // ---- CoreBluetooth Shared Passive/Active BLE Scanner & GATT Engine ----------------------------
@@ -655,17 +741,25 @@ struct BleGattCandidate {
 @interface WbBleManager : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
 @property(nonatomic, strong) CBCentralManager* central;
 @property(nonatomic, strong) dispatch_queue_t queue;
+@property(nonatomic, strong) dispatch_source_t scanStopTimer;
 @property(nonatomic, assign) BOOL scanning;
 @property(nonatomic, assign) BOOL wantScan;
+@property(nonatomic, assign) BOOL wantAllowDuplicates;
 @property(nonatomic, assign) BOOL ready;
 @end
 
 namespace {
 
+constexpr uint64_t kBleCandidateMaxAgeMs = 5ULL * 60 * 1000;
+constexpr size_t kBleCandidateMaxEntries = 256;
+constexpr uint64_t kDefaultBleScanWindowMs = 3500ULL;
+constexpr uint64_t kDefaultBleScanCooldownMs = 30000ULL;
+
 std::mutex g_bleLock;
 std::map<uint64_t, AirPodsBle::Advert> g_airpodsAdverts;
 std::map<std::string, BleGattCandidate> g_bleCandidates;  // UUID string -> candidate
 std::map<std::string, FastPairBattery> g_fastPairByName;
+macos_eff::BleScanGate g_bleScanGate;
 WbBleManager* g_bleMgr = nil;
 bool g_bleStarted = false;
 ULONGLONG g_bleInitFailedAt = 0;
@@ -729,22 +823,61 @@ std::map<std::string, std::shared_ptr<GattRequest>> g_activeGatt;  // peripheral
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _queue = dispatch_queue_create("com.github.krisgfx9.WirelessBattery.ble", DISPATCH_QUEUE_SERIAL);
+        _queue = dispatch_queue_create("local.hubbat.app.ble", DISPATCH_QUEUE_SERIAL);
         NSDictionary* opts = @{ CBCentralManagerOptionShowPowerAlertKey : @NO };
         _central = [[CBCentralManager alloc] initWithDelegate:self queue:_queue options:opts];
     }
     return self;
 }
 
+- (void)cancelScanTimer {
+    if (_scanStopTimer) {
+        dispatch_source_cancel(_scanStopTimer);
+        _scanStopTimer = nil;
+    }
+}
+
+- (void)stopScanNow {
+    [self cancelScanTimer];
+    _wantScan = NO;
+    if (_central && _scanning) {
+        [_central stopScan];
+        _scanning = NO;
+    }
+    std::lock_guard<std::mutex> lk(g_bleLock);
+    g_bleScanGate.ClearScanActive();
+}
+
 - (void)startScanIfReady {
     if (!_central) return;
     if (_central.state == CBManagerStatePoweredOn && _wantScan && !_scanning) {
-        NSDictionary* scanOpts = @{ CBCentralManagerScanOptionAllowDuplicatesKey : @YES };
+        NSDictionary* scanOpts = _wantAllowDuplicates
+            ? @{ CBCentralManagerScanOptionAllowDuplicatesKey : @YES }
+            : @{};
         [_central scanForPeripheralsWithServices:nil options:scanOpts];
         _scanning = YES;
     } else if (_central.state != CBManagerStatePoweredOn && _scanning) {
         [_central stopScan];
         _scanning = NO;
+    }
+}
+
+- (void)scheduleScanWindowMs:(uint64_t)durationMs allowDuplicates:(BOOL)allowDuplicates {
+    _wantScan = YES;
+    _wantAllowDuplicates = allowDuplicates;
+    [self startScanIfReady];
+    [self cancelScanTimer];
+    __weak WbBleManager* weakSelf = self;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    if (timer) {
+        uint64_t nsec = durationMs * NSEC_PER_MSEC;
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)nsec), DISPATCH_TIME_FOREVER, 50ULL * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(timer, ^{
+            WbBleManager* s = weakSelf;
+            if (s) [s stopScanNow];
+        });
+        _scanStopTimer = timer;
+        dispatch_resume(timer);
     }
 }
 
@@ -803,6 +936,8 @@ std::map<std::string, std::shared_ptr<GattRequest>> g_activeGatt;  // peripheral
                 if (localName.length) {
                     std::lock_guard<std::mutex> lk(g_bleLock);
                     g_fastPairByName[LowerAscii(NsToWide(localName))] = fb;
+                    macos_eff::PruneAndCapByTick(g_fastPairByName, now, kBleCandidateMaxAgeMs, kBleCandidateMaxEntries,
+                                                 [](const FastPairBattery& v) { return v.tick; });
                 }
             }
         }
@@ -824,6 +959,8 @@ std::map<std::string, std::shared_ptr<GattRequest>> g_activeGatt;  // peripheral
         cand.tick = now;
         cand.hasJblMfg |= isJbl;
         cand.isArmorX |= isArmor;
+        macos_eff::PruneAndCapByTick(g_bleCandidates, now, kBleCandidateMaxAgeMs, kBleCandidateMaxEntries,
+                                     [](const BleGattCandidate& v) { return v.tick; });
     }
 }
 
@@ -997,7 +1134,7 @@ didUpdateValueForCharacteristic:(CBCharacteristic*)characteristic
 
 namespace {
 
-bool EnsureCoreBluetoothWatcher() {
+bool EnsureCoreBluetoothCentral() {
     if (!CanUseCoreBluetoothSafely()) return false;
     std::lock_guard<std::mutex> lk(g_bleLock);
     ULONGLONG now = GetTickCount64();
@@ -1010,25 +1147,39 @@ bool EnsureCoreBluetoothWatcher() {
             g_bleInitFailedAt = now;
             return false;
         }
-        g_bleMgr.wantScan = YES;
-        dispatch_async(g_bleMgr.queue, ^{
-            [g_bleMgr startScanIfReady];
-        });
+        g_bleMgr.wantScan = NO;
         return true;
     }
-    if (g_bleMgr && !g_bleMgr.scanning) {
-        g_bleMgr.wantScan = YES;
-        dispatch_async(g_bleMgr.queue, ^{
-            [g_bleMgr startScanIfReady];
-        });
+    return g_bleMgr != nil;
+}
+
+bool RequestBleScanWindow(const char* reason,
+                          uint64_t durationMs = kDefaultBleScanWindowMs,
+                          uint64_t cooldownMs = kDefaultBleScanCooldownMs,
+                          bool allowDuplicates = false) {
+    if (!EnsureCoreBluetoothCentral()) return false;
+    WbBleManager* mgr = nil;
+    uint64_t effectiveMs = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_bleLock);
+        mgr = g_bleMgr;
+        if (!mgr) return false;
+        if (!g_bleScanGate.TryRequestScan(reason ? reason : "default", GetTickCount64(),
+                                          durationMs, cooldownMs, effectiveMs)) {
+            return false;
+        }
     }
-    return false;
+    BOOL allowDup = allowDuplicates ? YES : NO;
+    dispatch_async(mgr.queue, ^{
+        [mgr scheduleScanWindowMs:effectiveMs allowDuplicates:allowDup];
+    });
+    return true;
 }
 
 // Performs a bounded GATT read or write+notify on a CoreBluetooth peripheral UUID.
 bool ExecuteGattRequest(NSUUID* peripheralId, const std::shared_ptr<GattRequest>& req, int timeoutMs) {
     if (!peripheralId || !CanUseCoreBluetoothSafely()) return false;
-    EnsureCoreBluetoothWatcher();
+    EnsureCoreBluetoothCentral();
     WbBleManager* mgr = nil;
     {
         std::lock_guard<std::mutex> lk(g_bleLock);
@@ -2040,26 +2191,44 @@ bool IsUsbDevicePresent(uint16_t targetVid, uint16_t targetPid, const PollContex
     for (const auto& c : ctx.colls) {
         if (c.vid == targetVid && c.pid == targetPid) return true;
     }
+    bool haveCache = false;
+    bool hit = false;
+    {
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active && g_pollCycle.hasUsbSet) {
+            haveCache = true;
+            hit = g_pollCycle.usbVidPids.count(((uint32_t)targetVid << 16) | targetPid) != 0;
+        }
+    }
+    if (haveCache) return hit;
+
+    std::set<uint32_t> usbSet;
     for (const char* cls : { "IOUSBHostDevice", "IOUSBDevice" }) {
         io_iterator_t iter = IO_OBJECT_NULL;
         if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(cls), &iter) != KERN_SUCCESS ||
             iter == IO_OBJECT_NULL)
             continue;
-        bool found = false;
         io_service_t svc = IO_OBJECT_NULL;
         while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
             int vid = ReadIntProp(svc, CFSTR("idVendor"));
             int pid = ReadIntProp(svc, CFSTR("idProduct"));
             IOObjectRelease(svc);
-            if (vid == targetVid && pid == targetPid) {
-                found = true;
-                break;
+            if (vid > 0 && pid > 0) {
+                usbSet.insert(((uint32_t)(uint16_t)vid << 16) | (uint16_t)pid);
             }
         }
         IOObjectRelease(iter);
-        if (found) return true;
     }
-    return false;
+    uint32_t targetKey = ((uint32_t)targetVid << 16) | targetPid;
+    bool found = usbSet.count(targetKey) != 0;
+    {
+        std::lock_guard<std::mutex> lk(g_pollCycleMu);
+        if (g_pollCycle.active) {
+            g_pollCycle.usbVidPids = std::move(usbSet);
+            g_pollCycle.hasUsbSet = true;
+        }
+    }
+    return found;
 }
 
 }  // namespace
@@ -2118,13 +2287,23 @@ void PollAirPods(PollContext& ctx) {
     bool needBle = false;
     for (const auto& d : devices) {
         AirPodsAap::BatteryReading tmp;
-        if (!(d.connected && d.addr && GetAapReading(d.addr, tmp) && tmp.HasAny())) {
+        if (d.connected && d.addr && GetAapReading(d.addr, tmp) && tmp.HasAny()) continue;
+        bool hasReg = false;
+        if (d.addr) {
+            for (const auto& rb : regBatteries) {
+                if (rb.addr == d.addr && (rb.single >= 0 || rb.left >= 0 || rb.right >= 0 || rb.casePct >= 0)) {
+                    hasReg = true;
+                    break;
+                }
+            }
+        }
+        if (!hasReg) {
             needBle = true;
             break;
         }
     }
 
-    if (needBle && EnsureCoreBluetoothWatcher()) {
+    if (needBle && RequestBleScanWindow("airpods", kDefaultBleScanWindowMs, kDefaultBleScanCooldownMs, true)) {
         for (int i = 0; i < 10; ++i) {
             AirPodsBle::Advert a;
             bool any = false;
@@ -2668,7 +2847,6 @@ void PollMarshall(PollContext& ctx) {
     }
     if (speakers.empty() || !CanUseCoreBluetoothSafely()) return;
 
-    EnsureCoreBluetoothWatcher();
     std::vector<PairedBtInfo> due;
     ULONGLONG now = GetTickCount64();
     {
@@ -2682,6 +2860,7 @@ void PollMarshall(PollContext& ctx) {
                 due.push_back(sp);
             }
             if (!due.empty()) {
+                RequestBleScanWindow("marshall", kDefaultBleScanWindowMs, kDefaultBleScanCooldownMs, false);
                 workerRunning = true;
                 std::thread([due]() mutable {
                     for (const auto& sp : due) {
@@ -2748,7 +2927,6 @@ void PollJblSpeaker(PollContext& ctx) {
     }
     if (speakers.empty() || !CanUseCoreBluetoothSafely()) return;
 
-    EnsureCoreBluetoothWatcher();
     std::vector<PairedBtInfo> due;
     ULONGLONG now = GetTickCount64();
     {
@@ -2762,6 +2940,7 @@ void PollJblSpeaker(PollContext& ctx) {
                 due.push_back(sp);
             }
             if (!due.empty()) {
+                RequestBleScanWindow("jbl-speaker", kDefaultBleScanWindowMs, kDefaultBleScanCooldownMs, false);
                 workerRunning = true;
                 std::thread([due]() mutable {
                     for (const auto& sp : due) {
@@ -2823,12 +3002,10 @@ void PollGameSirBle(PollContext& ctx) {
     static GameSirBle::Reading reading;
     static std::wstring padId;
 
-    bool dongle = false;
-    for (const auto& c : ctx.colls) dongle |= (c.vid == kVid && c.pid == kDonglePid);
-
+    bool dongle = IsUsbDevicePresent(kVid, kDonglePid, ctx);
     if (!CanUseCoreBluetoothSafely()) return;
-    EnsureCoreBluetoothWatcher();
 
+    // Do not initialize CoreBluetooth or scan unless the dongle is attached or a GameSir BLE pad was already seen.
     std::vector<BleGattCandidate> cands = SnapshotBleCandidates();
     NSUUID* targetUuid = nil;
     std::wstring foundAddr;
@@ -2841,6 +3018,9 @@ void PollGameSirBle(PollContext& ctx) {
         }
     }
     if (!targetUuid && !dongle) return;
+    if (dongle && !targetUuid) {
+        RequestBleScanWindow("gamesir-ble", kDefaultBleScanWindowMs, kDefaultBleScanCooldownMs, false);
+    }
 
     if (targetUuid) {
         std::lock_guard<std::mutex> lk(mu);
@@ -2895,7 +3075,6 @@ void PollGameSirBle(PollContext& ctx) {
 void PollArmorX(PollContext& ctx) {
     if (!IsUsbDevicePresent(0x045E, 0x0B12, ctx)) return;
     if (!CanUseCoreBluetoothSafely()) return;
-    EnsureCoreBluetoothWatcher();
 
     NSUUID* targetUuid = nil;
     for (const auto& c : SnapshotBleCandidates()) {
@@ -2904,7 +3083,10 @@ void PollArmorX(PollContext& ctx) {
             break;
         }
     }
-    if (!targetUuid) return;
+    if (!targetUuid) {
+        RequestBleScanWindow("armorx", kDefaultBleScanWindowMs, kDefaultBleScanCooldownMs, false);
+        return;
+    }
     ctx.Claim(0x045E, 0x0B12);
 
     static std::mutex mu;
@@ -3179,7 +3361,7 @@ void PollBluetooth(PollContext& ctx) {
 
     // 3. CoreBluetooth GATT Battery Service (0x180F / 0x2A19) fallback for connected BLE peripherals
     if (CanUseCoreBluetoothSafely()) {
-        EnsureCoreBluetoothWatcher();
+        EnsureCoreBluetoothCentral();
         WbBleManager* mgr = nil;
         {
             std::lock_guard<std::mutex> lk(g_bleLock);
@@ -3319,4 +3501,65 @@ void TagBluetoothControllers(PollContext& ctx) {
     }
 }
 
-#endif  // __APPLE__
+void BeginBtPollCycle(const PollContext& ctx) {
+    (void)ctx;
+    std::lock_guard<std::mutex> lk(g_pollCycleMu);
+    g_pollCycle.active = true;
+    g_pollCycle.hasPaired = false;
+    g_pollCycle.pairedAll.clear();
+    g_pollCycle.hasIoReg = false;
+    g_pollCycle.ioRegBatteries.clear();
+    g_pollCycle.hasUsbSet = false;
+    g_pollCycle.usbVidPids.clear();
+}
+
+void EndBtPollCycle() {
+    std::lock_guard<std::mutex> lk(g_pollCycleMu);
+    g_pollCycle.active = false;
+    g_pollCycle.hasPaired = false;
+    g_pollCycle.pairedAll.clear();
+    g_pollCycle.hasIoReg = false;
+    g_pollCycle.ioRegBatteries.clear();
+    g_pollCycle.hasUsbSet = false;
+    g_pollCycle.usbVidPids.clear();
+}
+
+void InvalidateBtCaches() {
+    std::lock_guard<std::mutex> lk(g_spCacheMu);
+    g_spBtCache.Invalidate();
+}
+
+bool IsUsbDevicePresentCached(uint16_t vid, uint16_t pid, const PollContext& ctx) {
+    return IsUsbDevicePresent(vid, pid, ctx);
+}
+
+void ShutdownBluetooth() {
+    WbBleManager* mgr = nil;
+    {
+        std::lock_guard<std::mutex> lk(g_bleLock);
+        mgr = g_bleMgr;
+        g_bleScanGate.Reset();
+    }
+    if (mgr && mgr.queue) {
+        dispatch_sync(mgr.queue, ^{
+            [mgr stopScanNow];
+        });
+    }
+    std::vector<std::shared_ptr<GattRequest>> pending;
+    {
+        std::lock_guard<std::mutex> lk(g_gattActiveMu);
+        for (auto& [k, req] : g_activeGatt) {
+            if (req) pending.push_back(req);
+        }
+        g_activeGatt.clear();
+    }
+    for (auto& req : pending) {
+        std::lock_guard<std::mutex> lk(req->mu);
+        if (!req->done) {
+            req->ok = false;
+            req->done = true;
+            req->cv.notify_all();
+        }
+    }
+}
+

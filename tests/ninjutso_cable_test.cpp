@@ -48,11 +48,11 @@ PollContext Poll(std::vector<std::vector<BYTE>> data, std::vector<HidColl> colls
 
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::SetFeature(const std::vector<BYTE>& data) {
     auto expected = std::vector<BYTE>(32, 0);
     expected[0] = 5;

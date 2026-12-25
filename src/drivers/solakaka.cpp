@@ -36,7 +36,7 @@ bool Decode(const std::vector<BYTE>& r, Frame& f) {
     return true;
 }
 
-// Keep handles open between polls (like the Rapoo driver) so Windows queues the pushed reports
+// Keep handles open between polls (like the Rapoo driver) so the host queues the pushed reports
 // that arrive during the refresh interval; the next poll then reads them without waiting.
 std::map<std::wstring, std::unique_ptr<HidDev>> g_sm809;  // by collection path
 
@@ -64,7 +64,7 @@ bool ReadFrame(std::unique_ptr<HidDev>& slot, const HidColl& c, Frame& f, bool f
     if (!fresh && DrainQueued(*slot, f)) return true;
     // The mouse pushes every 5 s, so the first read after opening (or after a reconnect) waits up to 5 s,\r
     // as the Rapoo driver does. One absolute deadline covers unrelated reports. Later polls drain the\r
-    // reports Windows queued on the persistent handle instead of waiting.
+    // reports the host queued on the persistent handle instead of waiting.
     ULONGLONG start = GetTickCount64();
     ULONGLONG end = start + 5000;
     if (WaitFrame(*slot, f, end)) return true;

@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <utility>
 
-enum class DeviceKind { Other, Mouse, Headset, Keyboard, Gamepad, Phone, Microphone, Speaker };
+enum class DeviceKind { Other, Mouse, Headset, Keyboard, Gamepad, Phone, Microphone, Speaker, Watch };
 
 // One battery of a device with several, e.g. the left earbud, the right one and the case (PR #3946).
 struct BatteryComponent {
@@ -38,8 +38,8 @@ struct DeviceStatus {
     bool hasCapacity = false;               // capacities below are reported by the hardware (PR #3946)
     uint32_t designCapacityMwh = 0;
     uint32_t fullChargeCapacityMwh = 0;
-    // Windows device container id ("{...}") of a Bluetooth device, used to join readings from
-    // vendor drivers and Windows' Bluetooth battery service; also used to disconnect idle controllers.
+    // macOS Bluetooth container id ("bt:<addr12>") used to join readings from vendor drivers
+    // and Bluetooth battery services, and to disconnect idle controllers.
     std::wstring btContainer;
     bool showLastBatteryOffline = false;  // show the last reading, dimmed, when the receiver reports no link
 };

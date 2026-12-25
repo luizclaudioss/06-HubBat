@@ -72,7 +72,7 @@ const wchar_t *GWolvesModelName(USHORT pid);
 bool GWolvesIsCable(USHORT pid);
 
 // Vendor drivers (run in this order).
-void PollZebronics(PollContext& ctx);  // Zebronics / Compx 3554:FC0A mouse (Linux)
+void PollZebronics(PollContext& ctx);  // Zebronics / Compx 3554:FC0A mouse
 void PollSinowealthReceiver(PollContext& ctx);  // Redragon M602-KS receiver (258A:002F)
 void PollDarkrim(PollContext& ctx);   // DARKRIM SHADOW receiver (3654:6901)
 void PollGlorious(PollContext& ctx);  // also Hitscan
@@ -179,15 +179,20 @@ void PollSwitchPro(PollContext& ctx);  // Passive Switch Pro battery reports (05
 void PollSteamController(PollContext& ctx);
 void PollGameSir(PollContext& ctx);    // Nova Lite / Nova 2 / Nova 2 Lite
 void PollFlydigi(PollContext& ctx);    // Vader 5 Pro / Apex 5 vendor battery channel
-void PollGameSirCyclone(PollContext& ctx);  // Cyclone 2 (XInput mode)
+void PollGameSirCyclone(PollContext& ctx);  // Cyclone 2
 void PollGameSirSapjoy(PollContext& ctx);  // Tarantula Pro / NovaPro (Super Nova, T4NPro) on the SAPJoy 0xFFA0 frame
 void PollGameSirBle(PollContext& ctx);  // Cyclone Pro on its dongle (3537:1015), battery over Bluetooth LE
 void Poll8BitDo(PollContext& ctx);     // Ultimate 2 Wireless in D-input mode (2DC8:6012)
-void PollBeitong(PollContext& ctx);    // BEITONG KP20 / KP40D on their 2.4 GHz receivers (20BC:5128, 20BC:515C, XInput mode)
-void PollAirPods(PollContext& ctx);   // Apple AirPods / Beats (AAP L2CAP 1% via bridge driver, or BLE fallback)
+void PollBeitong(PollContext& ctx);    // BEITONG KP20 / KP40D on their 2.4 GHz receivers (20BC:5128, 20BC:515C)
+void PollAirPods(PollContext& ctx);   // Apple AirPods / Beats (AAP L2CAP 1% or BLE fallback)
 void ShutdownAirPods();
 std::wstring DumpAirPodsStatus();
-void PollPhoneLink(PollContext& ctx);  // phone linked with Microsoft Phone Link (reads its Start menu card)
+void PollIosDevices(PollContext& ctx);  // Apple iPhone / iPad / iPod over USB or Wi-Fi Sync (MobileDevice)
+std::wstring DumpIosDevices();
+void ShutdownIosDevices();
+void PollWatchDevices(PollContext& ctx);  // Apple Watch (Companion Sync / MobileDevice)
+std::wstring DumpWatchDevices();
+void ShutdownWatchDevices();
 void PollGalaxyBuds(PollContext& ctx); // Samsung Galaxy Buds (Bluetooth RFCOMM, not HID)
 void PollNothingEar(PollContext& ctx); // Nothing / CMF Ear earbuds (Bluetooth RFCOMM NT Link, not HID)
 void PollSonyHeadphones(PollContext& ctx); // Sony WH / WF headphones and earbuds (Bluetooth RFCOMM, not HID)
@@ -204,19 +209,18 @@ void PollSonyPulse3d(PollContext& ctx);        // PULSE 3D (054C:0D5E), Gold / P
 void PollRazerKrakenV3Pro(PollContext& ctx);   // Kraken V3 Pro (1532:052C) over the dongle's serial port
 void PollHub5565Headsets(PollContext& ctx);    // MCHOSE X9 / V9 Turbo+, ATK N9 V2, VXE V1, Havit H2039BG (55 65 on FF90), before Kysona
 void PollHecateG5(PollContext& ctx);           // HECATE G5 Max (35BB:A00B receiver / A211 cable)
-void PollMojhon(PollContext& ctx);             // MOJHON gamepads (E2B7:122C), before the XInput fallback
+void PollMojhon(PollContext& ctx);             // MOJHON gamepads (E2B7:122C)
 void PollAjazzAj200p(PollContext& ctx);        // AJAZZ AJ200 / AJ200P NL AI receivers (VID 363C)
 void PollSonixFefc(PollContext& ctx);          // AJAZZ AK820 MAX / AULA F87 Pro V2C on the SONiX 0C45:FEFC receiver
 void PollVgnTurbo(PollContext& ctx);           // VGN Dragonfly Turbo mice (391D "kc2"), before the VGN client
-void PollHidBatteryClass(PollContext& ctx);    // QCY H3 Pro (3654:4A55) through the Windows HID battery class
+void PollHidBatteryClass(PollContext& ctx);    // QCY H3 Pro (3654:4A55) through macOS HID/power sources
 void PollFnatic(PollContext& ctx);             // FNATIC BOLT (2F0E:0203 receiver / 0204 cable)
 void PollEweadnX23(PollContext& ctx);          // EWEADN X23 Pro (04F3:026F), listen-only
 void PollSteelSeriesOmni(PollContext& ctx);    // Arctis Nova Pro Omni (1038:2290 / 2270)
 void PollMotoBuds(PollContext& ctx);           // Motorola Moto Buds over RFCOMM, before the Bluetooth fallback
 // Fallbacks.
-void PollHeadsetControl(PollContext &ctx); // only if headsetcontrol.exe is installed
 std::wstring HidContainer(const std::wstring& path);  // container id of the physical device behind a HID path
-// Sets btContainer on listed Bluetooth game controllers a driver did not tag (e.g. Xbox pads via WGI).
+// Sets btContainer on listed Bluetooth game controllers a driver did not tag.
 void TagBluetoothControllers(PollContext& ctx);
 void PollUnsupported(PollContext& ctx);  // last: wireless mice / keyboards no driver could read, flagged `unsupported`
 void PollArmorX(PollContext& ctx);  // BigBigWon Armor X Pro: level over Bluetooth LE while on its 045E:0B12 dongle
@@ -227,7 +231,5 @@ bool HuaweiFreeBudsName(const std::wstring& name);
 void KeepHuaweiFreeBuds(const std::vector<std::uint64_t>& connected);
 bool ReadHuaweiFreeBuds(std::uint64_t addr, DeviceStatus& status);
 void PollBluetooth(PollContext &ctx);
-void PollXInput(PollContext &ctx);
-DWORD LastGamepadActivityTick();  // last XInput state change, for idle detection
 void PollMaono(PollContext &ctx);
 void PollMl903Nearlink(PollContext &ctx);

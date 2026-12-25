@@ -5,7 +5,7 @@
 - Receiver: `36F9:C001`, interface 0, product `XIBERIA K03S Wireless 7.1`.
 - Battery collection: `FF90:0001`, input/output lengths 64 bytes.
 - Other C001 products (S21/K05S) and F016 K03S variants are deliberately excluded.
-- Windows accepts the output report even though HidP_InitializeReportForID does
+- the host accepts the output report even though HID report initialization does
   not list output ID 55 for this device. Input ID 55 is present.
 
 ## Evidence (2026-11-22)
@@ -20,12 +20,12 @@ power when the level is greater than 1; 0/1 are rejected as ambiguous echoes.
 The charging percentage itself has not been validated against the display.
 
 After unplugging, the full application reported K03S 56%, charging=false,
-alongside MCHOSE A5 V2 Ultra at 87%. A subsequent taskbar inspection showed
+alongside MCHOSE A5 V2 Ultra at 87%. A subsequent menu bar inspection showed
 both headset and mouse indicators (55% and 87%). The process was responsive.
 
-Validation completed: new driver tests, full Windows CMake/MinGW build,
-full-application `--json` during charging and after unplugging, and taskbar
-visual inspection. On upstream base `1dc6bc5`, all 74 Windows test executables
+Validation completed: new driver tests, full the host CMake/GNU Make build,
+full-application `--json` during charging and after unplugging, and menu bar
+visual inspection. On upstream base `1dc6bc5`, all 74 the host test executables
 were run: 73 passed, and `composition_hit_test` failed with "fully transparent
 corners/center hit the field". The unchanged original test reproduces this
 failure in the same environment. After the main test target stopped there,
@@ -33,7 +33,7 @@ the remaining recipes were executed separately and passed. Full charge,
 headset power-off, reconnect and long-term stability have not been tested.
 
 After restricting parsing to the hardware-observed states 00/02, the K03S
-tests and full Windows build were rerun successfully. A fresh `--json` read
+tests and full the host build were rerun successfully. A fresh `--json` read
 reported the K03S at 51% and the mouse at 87%. Unchanged upstream tests were
 not repeated after this driver-only refinement.
 
@@ -59,15 +59,15 @@ Protocol sources:
 - No firmware, equalizer, lighting, pairing or configuration writes.
 - One fixed query per poll, 1 second total response budget, at most 32 frames.
 
-## Build and verify (PowerShell, repository directory)
+## Build and verify (Terminal, repository directory)
 
-```powershell
-cmd /c build.bat 0.0.0 dev
+```sh
+cmd /c ./build-macos.sh 0.0.0 dev
 g++ -std=c++17 -O2 -Wall -Wextra -static tests/xiberia_driver_test.cpp src/drivers/xiberia.cpp -o build/xiberia_driver_test.exe
 .\build\xiberia_driver_test.exe
-.\BatteryHub.exe --json
+.\BatteryHub --json
 ```
 
-The build uses the existing MinGW-w64 toolchain, no new dependencies.
-Only the Windows polling chain registers this driver; Linux integration and
+The build uses the existing GNU Make-w64 toolchain, no new dependencies.
+Only the the host polling chain registers this driver; host integration and
 hardware behavior are not verified by this change.

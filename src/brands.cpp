@@ -5,8 +5,8 @@
 namespace {
 
 // `dark`: the official colour; brightened (same hue) only for Xbox, PlayStation and Samsung, whose
-// brand blues and greens are too dark on a dark taskbar. `light`: a deeper shade with at least 3:1
-// contrast on the light taskbar (#F3F3F3); yellow and silver need the most darkening.
+// brand blues and greens are too dark on a dark menu bar. `light`: a deeper shade with at least 3:1
+// contrast on a light menu bar (#F3F3F3); yellow and silver need the most darkening.
 const BrandStyle kBrands[] = {
     { Accent::None,         L"",             { 255, 255, 255 }, {   0,   0,   0 } },
     { Accent::Razer,        L"Razer",        {  68, 214,  44 }, {  22, 140,  20 } },  // #44D62C
@@ -60,9 +60,9 @@ const KeyRule kKeys[] = {
     { L"rog:", Accent::Rog },
     { L"zowie:", Accent::Zowie },
     { L"ps:", Accent::PlayStation }, { L"inzone:", Accent::PlayStation },
-    { L"xbox:", Accent::Xbox }, { L"xinput:", Accent::Xbox },
+    { L"xbox:", Accent::Xbox },
     { L"galaxybuds:", Accent::Galaxy },
-    { L"airpods:", Accent::Apple },
+    { L"airpods:", Accent::Apple }, { L"ios:", Accent::Apple }, { L"watch:", Accent::Apple },
     { L"jabra:", Accent::Jabra },
     { L"jbl:", Accent::Jbl },
     { L"coolermaster:", Accent::CoolerMaster },
@@ -118,6 +118,7 @@ const NameRule kNames[] = {
     { L"airpods", How::Contains, Accent::Apple }, { L"magic mouse", How::Prefix, Accent::Apple },
     { L"magic keyboard", How::Prefix, Accent::Apple }, { L"magic trackpad", How::Prefix, Accent::Apple },
     { L"apple", How::Word, Accent::Apple }, { L"iphone", How::Prefix, Accent::Apple },
+    { L"apple watch", How::Contains, Accent::Apple },
     { L"jabra", How::Word, Accent::Jabra },
     { L"jbl", How::Word, Accent::Jbl },
     { L"cooler master", How::Contains, Accent::CoolerMaster }, { L"coolermaster", How::Contains, Accent::CoolerMaster },
@@ -157,9 +158,9 @@ const BrandStyle& StyleOf(Accent a) {
     return kBrands[0];
 }
 
-BrandColor AccentColor(Accent a, bool lightTaskbar) {
+BrandColor AccentColor(Accent a, bool lightAppearance) {
     const BrandStyle& b = StyleOf(a);
-    return lightTaskbar ? b.light : b.dark;
+    return lightAppearance ? b.light : b.dark;
 }
 
 Accent BrandOf(const DeviceStatus& s) {

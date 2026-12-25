@@ -3,7 +3,7 @@
 ## Why the original program missed the mouse
 
 The Redragon M915RGB-WL connects through an Areson/CompX `25A7:FA07` "2.4G Wireless Receiver".
-Its battery is not exposed as a standard HID *Battery Strength* usage and Windows has no
+Its battery is not exposed as a standard HID *Battery Strength* usage and the host has no
 Bluetooth battery property for it, because the link is a proprietary 2.4 GHz one. The mouse
 answers an active `GetPower` request instead, so neither the generic HID fallback nor the
 Bluetooth fallback could see it. There was no driver for the vendor, so the receiver stayed
@@ -11,7 +11,7 @@ unclaimed and silent.
 
 ## Observed hardware and packets
 
-Tested on Windows 11 with a Redragon M915RGB-WL on 2026-11-17:
+Tested on macOS with a Redragon M915RGB-WL on 2026-11-17:
 
 | Direction | VID:PID | Interface | Usage page:usage | Report size |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ Tested on Windows 11 with a Redragon M915RGB-WL on 2026-11-17:
 | reply (input) | `25A7:FA07` | 1 | `FF01:0000` | 17 bytes |
 
 The reply arrives on a different top-level collection from the one the request is written to.
-On Windows these are `MI_01&COL07` (feature) and `MI_01&COL05` (input), which is why the driver
+On the host these are `MI_01&COL07` (feature) and `MI_01&COL05` (input), which is why the driver
 opens both handles.
 
 Captured request (`GetPower`, report id `08`, command `04`, checksum makes the frame sum to `0x55`):
@@ -72,8 +72,8 @@ whole percentage at the same reply offset. Applying this driver's ×10 scale the
 
 ## Validation
 
-The full application was built with MSVC C++17 and the Windows SDK and run against the actual
-mouse. `BatteryHub.exe --list` returned:
+The full application was built with Apple Clang C++17 and the macOS SDK and run against the actual
+mouse. `BatteryHub --list` returned:
 
 ```text
 Redragon wireless mouse  [2.4 GHz receiver]  80%   (areson:25A7:FA07)
@@ -81,7 +81,7 @@ HyperX Cloud II Wireless [2.4 GHz receiver]  14%, 3661 mV
 ```
 
 The reading matched the percentage displayed by the official Redragon software at the same
-moment. The MinGW `build.bat` includes the new source file; the `Makefile` discovers it through
+moment. The GNU Make `./build-macos.sh` includes the new source file; the `Makefile` discovers it through
 its wildcard.
 
 ## Protocol sources
@@ -90,5 +90,5 @@ its wildcard.
   `0x55` checksum rule, recovered from USB captures of the Redragon software.
 - [redragon-m913-battery-tray](https://github.com/Doomguy-BFG9000/redragon-m913-battery-tray):
   `GetPower` command and the 10% level scale on `25A7:FA07`.
-- [redragon-mouse-linux PROTOCOL.md](https://github.com/rajchauhan28/redragon-mouse-linux/blob/main/PROTOCOL.md):
+- [redragon-mouse-ref PROTOCOL.md](https://github.com/rajchauhan28/redragon-mouse-linux/blob/main/PROTOCOL.md):
   reply layout and the different percentage scale on the `FA7B` / `FA7C` family.

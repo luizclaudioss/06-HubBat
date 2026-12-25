@@ -78,14 +78,13 @@ void Reset() {
 bool HidDev::Open(const HidColl& c) {
     ++opens;
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     assert(fakes.count(c.pid));
     return true;
 }
 
 void HidDev::Close() {
-    h_ = INVALID_HANDLE_VALUE;
+    fd_ = -1;
 }
 
 void HidDev::Flush() {}

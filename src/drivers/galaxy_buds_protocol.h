@@ -1,6 +1,6 @@
 #pragma once
 // Samsung Galaxy Buds status frames, as sent over the Bluetooth RFCOMM (SPP) link.
-// Kept independent of Win32 so captured frames can be checked without the earbuds.
+// Kept independent of platform so captured frames can be checked without the earbuds.
 //
 // Frame (Buds+ and later):  FD [size lo][size hi | flags] [id] [payload...] [crc lo][crc hi] DD
 // Frame (original Buds):    FE [type] [size] [id] [payload...] [crc lo][crc hi] EE

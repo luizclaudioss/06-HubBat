@@ -108,16 +108,16 @@ void EnsureDirRecursive(const std::string& dir) {
 }
 
 std::string AppSupportDirUtf8() {
-    if (const char* localAppData = std::getenv("LOCALAPPDATA"); localAppData && *localAppData) {
-        std::string base = TrimTrailingSlash(localAppData);
-        return (base == "/") ? "/WirelessBattery" : (base + "/WirelessBattery");
+    if (const char* dataDir = std::getenv("HUBBAT_DATA_DIR"); dataDir && *dataDir) {
+        std::string base = TrimTrailingSlash(dataDir);
+        return (base == "/") ? "/hubbat" : (base + "/hubbat");
     }
     if (const char* home = std::getenv("HOME"); home && *home) {
         std::string base = TrimTrailingSlash(home);
-        return (base == "/") ? "/Library/Application Support/WirelessBattery"
-                             : (base + "/Library/Application Support/WirelessBattery");
+        return (base == "/") ? "/Library/Application Support/hubbat"
+                             : (base + "/Library/Application Support/hubbat");
     }
-    return "/tmp/WirelessBattery";
+    return "/tmp/hubbat";
 }
 
 NSString* ToNSString(const std::wstring& s) {
@@ -204,6 +204,8 @@ namespace {
 std::recursive_mutex g_prefsMu;
 std::string g_loadedPath;
 NSMutableDictionary<NSString*, id>* g_dict = nil;
+int g_batchDepth = 0;
+bool g_dirty = false;
 
 std::string CurrentPrefsPathUtf8() {
     return AppSupportDirUtf8() + "/prefs.plist";
@@ -238,6 +240,11 @@ void EnsureLoadedLocked() {
 
 void SaveLocked() {
     if (g_dict == nil || g_loadedPath.empty()) return;
+    if (g_batchDepth > 0) {
+        g_dirty = true;
+        return;
+    }
+    g_dirty = false;
     @autoreleasepool {
         size_t slash = g_loadedPath.find_last_of('/');
         if (slash != std::string::npos && slash > 0) {
@@ -285,7 +292,12 @@ void SetBool(const char* key, bool val) {
     @autoreleasepool {
         NSString* k = [NSString stringWithUTF8String:key];
         if (!k) return;
-        g_dict[k] = @(val);
+        NSNumber* next = @(val);
+        id prev = g_dict[k];
+        if ([prev isKindOfClass:[NSNumber class]] && [(NSNumber*)prev isEqualToNumber:next]) {
+            return;
+        }
+        g_dict[k] = next;
         SaveLocked();
     }
 }
@@ -310,7 +322,12 @@ void SetInt(const char* key, int val) {
     @autoreleasepool {
         NSString* k = [NSString stringWithUTF8String:key];
         if (!k) return;
-        g_dict[k] = @(val);
+        NSNumber* next = @(val);
+        id prev = g_dict[k];
+        if ([prev isKindOfClass:[NSNumber class]] && [(NSNumber*)prev isEqualToNumber:next]) {
+            return;
+        }
+        g_dict[k] = next;
         SaveLocked();
     }
 }
@@ -335,7 +352,12 @@ void SetInt64(const char* key, int64_t val) {
     @autoreleasepool {
         NSString* k = [NSString stringWithUTF8String:key];
         if (!k) return;
-        g_dict[k] = @(val);
+        NSNumber* next = @(val);
+        id prev = g_dict[k];
+        if ([prev isKindOfClass:[NSNumber class]] && [(NSNumber*)prev isEqualToNumber:next]) {
+            return;
+        }
+        g_dict[k] = next;
         SaveLocked();
     }
 }
@@ -359,7 +381,12 @@ void SetString(const char* key, const std::wstring& val) {
     @autoreleasepool {
         NSString* k = [NSString stringWithUTF8String:key];
         if (!k) return;
-        g_dict[k] = ToNSString(val);
+        NSString* next = ToNSString(val);
+        id prev = g_dict[k];
+        if ([prev isKindOfClass:[NSString class]] && [(NSString*)prev isEqualToString:next]) {
+            return;
+        }
+        g_dict[k] = next;
         SaveLocked();
     }
 }
@@ -393,6 +420,10 @@ void SetStringList(const char* key, const std::vector<std::wstring>& list) {
         NSMutableArray<NSString*>* arr = [NSMutableArray arrayWithCapacity:list.size()];
         for (const auto& item : list) {
             [arr addObject:ToNSString(item)];
+        }
+        id prev = g_dict[k];
+        if ([prev isKindOfClass:[NSArray class]] && [(NSArray*)prev isEqualToArray:arr]) {
+            return;
         }
         g_dict[k] = arr;
         SaveLocked();
@@ -457,11 +488,18 @@ void SetChargeRecord(const std::wstring& deviceKey, const ChargeRecord& rec) {
         } else {
             tracker = [NSMutableDictionary dictionary];
         }
-        tracker[ToNSString(deviceKey)] = @{
+        NSDictionary* nextEntry = @{
             @"since": @(rec.since),
             @"awakeSec": @(rec.awakeSec),
             @"lastPct": @(rec.lastPct),
         };
+        NSString* k = ToNSString(deviceKey);
+        id prevEntry = tracker[k];
+        if ([prevEntry isKindOfClass:[NSDictionary class]] &&
+            [(NSDictionary*)prevEntry isEqualToDictionary:nextEntry]) {
+            return;
+        }
+        tracker[k] = nextEntry;
         g_dict[@"ChargeTracker"] = tracker;
         SaveLocked();
     }
@@ -486,16 +524,35 @@ void RemoveChargeRecord(const std::wstring& deviceKey) {
     }
 }
 
+ScopedBatch::ScopedBatch() {
+    std::lock_guard<std::recursive_mutex> lock(g_prefsMu);
+    ++g_batchDepth;
+}
+
+ScopedBatch::~ScopedBatch() {
+    std::lock_guard<std::recursive_mutex> lock(g_prefsMu);
+    if (g_batchDepth > 0) --g_batchDepth;
+    if (g_batchDepth == 0 && g_dirty) {
+        EnsureLoadedLocked();
+        SaveLocked();
+    }
+}
+
 void Flush() {
     std::lock_guard<std::recursive_mutex> lock(g_prefsMu);
     EnsureLoadedLocked();
-    SaveLocked();
+    int savedDepth = g_batchDepth;
+    g_batchDepth = 0;
+    if (g_dirty || savedDepth == 0) SaveLocked();
+    g_batchDepth = savedDepth;
 }
 
 void ResetForTests() {
     std::lock_guard<std::recursive_mutex> lock(g_prefsMu);
     g_loadedPath.clear();
     g_dict = nil;
+    g_batchDepth = 0;
+    g_dirty = false;
 }
 
 }  // namespace macos_prefs

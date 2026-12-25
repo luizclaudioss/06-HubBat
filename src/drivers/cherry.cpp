@@ -1,5 +1,5 @@
 // CHERRY MX 3.0S Wireless on its 2.4 GHz dongle (USB 046A:00EA, "MX 3.0S Dongle") or on the USB
-// cable (046A:00E3, "MX 3.0S Wireless Keyboard"). Over Bluetooth Windows' own level is used instead.
+// cable (046A:00E3, "MX 3.0S Wireless Keyboard"). Over Bluetooth the host' own level is used instead.
 // CHERRY MX-LP 2.1 Compact Wireless uses the same query on its 2.4 GHz dongle (046A:01B7)
 // and USB cable (046A:01B2).
 //

@@ -12,7 +12,7 @@
 //
 // Where languages come from:
 //  * the lang\*.txt files of the repository, built into the exe (adding one = adding a file, no code)
-//  * a "lang" folder next to BatteryHub.exe and %APPDATA%\WirelessBattery\lang: any .txt file there
+//  * a "lang" folder inside hubbat.app/Contents/Resources/lang and ~/Library/Application Support/hubbat/lang: any .txt file there
 //    appears in the Language menu without rebuilding, and one with the same @code as a built-in language
 //    replaces its phrases (to fix a word locally).
 // The --list / --dump output stays English on purpose (it is pasted into GitHub issues).
@@ -32,13 +32,13 @@ struct Language {
 void Init();
 // Every language that can be picked, English first.
 std::vector<Language> Available();
-// The saved choice: empty = follow the Windows display language.
+// The saved choice: empty = follow the macOS system language.
 std::wstring Choice();
 // Saves the choice ("" = automatic) and switches to it.
 void SetChoice(const std::wstring& code);
 // True for right-to-left languages (Hebrew, Arabic): menus are laid out from the right.
 bool Rtl();
-// Creates %APPDATA%\WirelessBattery\lang with a template of every phrase and opens it in Explorer.
+// Creates ~/Library/Application Support/hubbat/lang with a template of every phrase and opens it in Finder.
 void OpenUserFolder();
 
 }  // namespace i18n

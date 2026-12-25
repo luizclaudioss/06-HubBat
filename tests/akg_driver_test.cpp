@@ -47,8 +47,8 @@ PollContext Poll(std::vector<std::vector<BYTE>> before, std::vector<std::vector<
 }
 }  // namespace
 
-bool HidDev::Open(const HidColl& c) { c_ = c; h_ = reinterpret_cast<HANDLE>(1); overlapped_ = true; return true; }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+bool HidDev::Open(const HidColl& c) { c_ = c; fd_ = 1; return true; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     if (!queued.empty()) drainedBeforeWrite = false;
     writes.push_back(data);

@@ -37,11 +37,11 @@ PollContext Poll(USHORT pid, BYTE battery) {
 
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     return true;
 }
 bool HidDev::OpenReadOnly(const HidColl& c) { return Open(c); }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::GetFeature(BYTE, std::vector<BYTE>&) { return false; }
 int HidDev::Read(std::vector<BYTE>& out, int) {
     out = report;

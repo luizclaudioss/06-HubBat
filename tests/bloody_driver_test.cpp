@@ -94,8 +94,7 @@ bool HidDev::Open(const HidColl& c) {
         if (f.failNotifyOpen) return false;
         f.notifyReadable = f.preNotifyQueue;
     }
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     return true;
 }
 
@@ -104,7 +103,7 @@ bool HidDev::OpenReadOnly(const HidColl& c) {
 }
 
 void HidDev::Close() {
-    h_ = INVALID_HANDLE_VALUE;
+    fd_ = -1;
 }
 
 void HidDev::Flush() {
@@ -370,7 +369,7 @@ int main() {
         assert(ctx.out.size() == 1 && ctx.out[0].percent == 60 && !ctx.out[0].charging);
     }
 
-    // 12. Linux hidraw descriptor layout: unnumbered FF02:0001 reports inLen == 64 instead of Windows' 65.
+    // 12. host raw HID descriptor layout: unnumbered FF02:0001 reports inLen == 64 instead of the host' 65.
     Reset();
     {
         FakeDevice f;

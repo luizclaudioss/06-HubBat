@@ -2,17 +2,17 @@
 
 ## Why the original program missed the mouse
 
-`PollAllDevices()` enumerates Windows HID top-level collections once per refresh. Each vendor
+`PollAllDevices()` enumerates the host HID top-level collections once per refresh. Each vendor
 driver recognises a protocol, adds a `DeviceStatus`, and claims its VID/PID so the generic drivers
 do not add it again. The UI already handles percentage, charging, and the last reading while asleep.
 
 There was no Rapoo driver. The VT3 Max Gen 2 sends its battery in a vendor-defined input report,
-not the standard HID Battery Strength usage or a Windows Bluetooth battery property. The existing
+not the standard HID Battery Strength usage or a the host Bluetooth battery property. The existing
 generic HID/Bluetooth fallbacks therefore cannot decode its USB receiver.
 
 ## Observed hardware and packets
 
-Tested on Windows with the owner's VT3 Max Gen 2 on 2026-11-16:
+Tested on the host with the owner's VT3 Max Gen 2 on 2026-11-16:
 
 | Connection | VID:PID | Interface | Usage page:usage | Input / output size |
 |---|---|---|---|---|
@@ -56,7 +56,7 @@ After the owner disconnected the cable and reconnected the receiver, the final e
 `52%` over `2.4 GHz receiver`, without the charging flag, and retained the same `rapoo:4617` key.
 This also verifies the cable-to-receiver transition against live hardware.
 
-Also tested on Windows with a **VT9 Gen 2** on 2026-11-17:
+Also tested on the host with a **VT9 Gen 2** on 2026-11-17:
 
 | Connection | VID:PID | Interface | Usage page:usage | Input / output size |
 |---|---|---|---|---|
@@ -122,7 +122,7 @@ verified with a physical legacy mouse here. This interpretation is restricted to
 `1215/4415` (VT3 Pro), `1233/4433` (VT1 Pro Max), `1244` (VT3 Pro Max receiver), `185A` (VT9 Pro
 receiver) and their 7-byte input collection.
 
-The **VT9 Pro** (receiver `24AE:185A`) was tested on Windows on 2026-11-17 over its 2.4 GHz receiver.
+The **VT9 Pro** (receiver `24AE:185A`) was tested on the host on 2026-11-17 over its 2.4 GHz receiver.
 It exposes a 7-byte `FF00:0002` collection that pushes the legacy status frame roughly every 3 s
 (captured passively, nothing was sent to the device):
 
@@ -149,13 +149,13 @@ time out on some refreshes; the receiver pushes it regularly. The Nordic profile
 This does **not** establish support for every Rapoo device. CH584 models such as VT1 SE and VT7 SE
 use report `08` in the official driver and are not supported by this decoder. Other Telink revisions use a different
 interpretation of the `BB` flags, some office models use active battery queries, and Bluetooth models
-may expose only the Windows battery property. These remain with the existing fallbacks or need a
+may expose only the the host battery property. These remain with the existing fallbacks or need a
 separate verified implementation. Do not send guessed queries to them.
 
 ## Polling and identity
 
 - Reading is passive. Matching `FF00:0002` handles stay open between polls (matching `PollXenta`)
-  so Windows buffers status frames arriving during the 60-second refresh interval; each poll drains
+  so the host buffers status frames arriving during the 60-second refresh interval; each poll drains
   any queued frames (keeping the newest valid battery reading) before falling back to a 5-second
   wait on first open or an empty queue. Unplugged devices are removed and their handles closed.
   Unrelated packets do not restart the deadline.
@@ -170,14 +170,14 @@ separate verified implementation. Do not send guessed queries to them.
 
 ## Validation
 
-`make test` runs a portable decoder test and a Windows driver test with simulated HID responses.
+`make test` runs a portable decoder test and a the host driver test with simulated HID responses.
 Coverage includes the actual capture, 0% and 100%, charging, missing levels, invalid/truncated frames,
 unsupported collections/vendors, protocol-profile isolation, timeouts, stable keys, and cable/receiver
 deduplication without discarding a known percentage.
 
-The full application was built locally with MSVC C++17 and the Windows SDK, and `--list` / `--dump`
-were run against the actual mouse. The maintained MinGW build includes `rapoo.cpp` in `build.bat`;
-the Makefile discovers it automatically. MinGW itself was not installed in the test environment.
+The full application was built locally with Apple Clang C++17 and the macOS SDK, and `--list` / `--dump`
+were run against the actual mouse. The maintained GNU Make build includes `rapoo.cpp` in `./build-macos.sh`;
+the Makefile discovers it automatically. GNU Make itself was not installed in the test environment.
 
 ## Protocol sources
 

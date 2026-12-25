@@ -426,7 +426,7 @@ void PollWraithW1(PollContext& ctx) {
             bool got = false;
             // One 86 (per-button read) the way the web driver's _i() does it: SET_FEATURE, 150 ms, GET_FEATURE,
             // and a second GET 20 ms later if the reply is still empty. Input reports that arrive meanwhile
-            // stay queued by Windows and are read afterwards.
+            // stay queued by the host and are read afterwards.
             auto readButton = [&d](BYTE button) {
                 if (!d.SetFeature({ 0x09, 0x86, button })) return false;
                 std::vector<BYTE> f;
@@ -485,7 +485,7 @@ std::map<std::wstring, IncottListener> g_incott;  // by collection path
 // (the drain time or waitMs, whichever is longer, and at most kIncottMaxReports reports), so a collection
 // that never stops sending cannot stall the poll.
 constexpr int kIncottDrainMs = 250;
-constexpr int kIncottMaxReports = 64;  // Windows queues 32 input reports per handle by default
+constexpr int kIncottMaxReports = 64;  // the host queues 32 input reports per handle by default
 incott_protocol::Status DrainIncott(const std::vector<IncottListener*>& ls, int waitMs) {
     incott_protocol::Status newest;
     const ULONGLONG end = GetTickCount64() + std::max(waitMs, kIncottDrainMs);
@@ -665,7 +665,7 @@ std::wstring DumpXentaFrames() {
         out += head;
         HidDev d;
         if (!d.OpenReadOnly(c)) {
-            out += L"  cannot open (error " + std::to_wstring(GetLastError()) + L")\n";
+            out += L"  cannot open\n";
             continue;
         }
         std::vector<BYTE> r;

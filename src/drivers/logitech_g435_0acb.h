@@ -1,7 +1,7 @@
 #pragma once
 // Pure (I/O-free) parts of the Logitech G435 protocol on the older 046D:0ACB LIGHTSPEED dongle: the
-// report-6 bridge messages, the "PA" replies, the poll gate and the charging inference. Kept independent
-// of Win32 so they can be tested without the headset. See logitech_g435_0acb.cpp for the session.
+// report-6 bridge messages, the "PA" replies, the poll gate and the charging inference. Kept portable
+// so they can be tested without the headset. See serial_macos.mm for the session.
 // Protocol: github.com/deddroid/logitech-g435-battery (MIT, docs/PROTOCOL.md, src/protocol.rs), building
 // on endes' write-up; charging inference after github.com/minchiki/g435-hub (MIT, docs/battery.md).
 #include <cstddef>

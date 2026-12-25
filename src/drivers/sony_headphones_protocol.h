@@ -1,6 +1,6 @@
 #pragma once
 // Sony Bluetooth headphones / earbuds ("MDR" protocol used by the Sony Headphones Connect app).
-// Kept independent of Win32 so captured frames can be checked without the headphones.
+// Kept independent of platform so captured frames can be checked without the headphones.
 //
 // Frame:   3E [type][seq][len: 4 bytes big-endian][payload...][checksum] 3C
 //   checksum = sum of type, seq, len and payload bytes, low 8 bits

@@ -97,17 +97,15 @@ int Count(BYTE cmd) {
 bool HidDev::Open(const HidColl&) { return false; }
 bool HidDev::OpenReadOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = true;
+    fd_ = 1;
     return fakes.count(c.path) != 0;
 }
 bool HidDev::OpenFeatureOnly(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
-    overlapped_ = false;
+    fd_ = 1;
     return fakes.count(c.path) != 0;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 bool HidDev::Write(const std::vector<BYTE>&, int) { return false; }
 void HidDev::Flush() {}
 int HidDev::Read(std::vector<BYTE>& buf, int timeoutMs) {

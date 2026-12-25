@@ -31,20 +31,20 @@ static HidColl Collection(USHORT pid = 0x4B29) {
 static void SetFrames(std::deque<std::vector<BYTE>> f) { frames = f; writes = reads = opens = 0; }
 int main() {
     SetFrames({Level(80), Level(81), Level(82)});
-    assert(ReadLevel(Collection()) == 82 && writes == 1 && reads == 3);
-    SetFrames({{}, {}, {}, Level(73)});
-    assert(ReadLevel(Collection()) == 73 && writes == 1 && reads == 4);
-    SetFrames({{}, {}, {}, {}, Level(65), {}, {}});
-    int retried = ReadLevel(Collection());
-    assert(retried == 65 && writes == 2 && reads == 8);
+    assert(ReadLevel(Collection()).level == 82 && writes == 1 && reads == 3);
+    SetFrames({{7}, {7}, {7}, Level(73)});
+    assert(ReadLevel(Collection()).level == 73 && writes == 1 && reads == 4);
+    SetFrames({{7}, {7}, {7}, {7}, Level(65), {7}, {7}});
+    int retried = ReadLevel(Collection()).level;
+    assert(retried == 65 && writes == 1 && reads == 5);
     SetFrames({{7}, {7, 0xD6, 0x0C, 0, 0, 101}});
-    assert(ReadLevel(Collection()) == -1 && writes == 2 && reads == 8);
+    assert(ReadLevel(Collection()).level == -1 && writes == 1 && reads == 10);
     for (BYTE level : {BYTE(0), BYTE(100)}) {
         SetFrames({Level(level), Level(level), Level(level)});
-        assert(ReadLevel(Collection()) == level);
+        assert(ReadLevel(Collection()).level == level);
     }
     writeOk = false; SetFrames({});
-    assert(ReadLevel(Collection()) == -1 && writes == 1 && reads == 0);
+    assert(ReadLevel(Collection()).level == -1 && writes == 1 && reads == 0);
     writeOk = true;
     for (USHORT pid : {USHORT(0x4B29), USHORT(0x4B28), USHORT(0x4B19), USHORT(0x4B1A)}) {
         SetFrames({Level(86), Level(86), Level(86)});

@@ -1,5 +1,3 @@
-#ifdef __APPLE__
-
 #import "audio_macos.h"
 #import "storage_macos.h"
 #include "../device_prefs.h"
@@ -35,6 +33,9 @@
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
+
+// Implemented in bt_macos.mm
+bool IsUsbDevicePresentCached(uint16_t vid, uint16_t pid, const PollContext& ctx);
 
 namespace {
 
@@ -112,6 +113,13 @@ bool FindParentUsbIds(io_service_t svc, USHORT& outVid, USHORT& outPid) {
         IOObjectRelease(cur);
         if (kr != KERN_SUCCESS || parent == IO_OBJECT_NULL) break;
         cur = parent;
+    }
+    return false;
+}
+
+bool HasUsbVidPid(const PollContext& ctx, USHORT vid, std::initializer_list<USHORT> pids) {
+    for (USHORT pid : pids) {
+        if (IsUsbDevicePresentCached(vid, pid, ctx)) return true;
     }
     return false;
 }
@@ -429,6 +437,7 @@ g435::State LoadG435State() {
 }
 
 void SaveG435State(const g435::State& st) {
+    macos_prefs::ScopedBatch batch;
     macos_prefs::SetInt("G435LastReal", st.lastReal);
     macos_prefs::SetInt64("G435UsageSec", (int64_t)st.usageSec);
     macos_prefs::SetInt("G435RateMilli", st.rateMilli);
@@ -519,6 +528,7 @@ void PollAtkSerial(PollContext& ctx) {
         { 0x1203, L"ATK N9 Ultra", true },
     };
     std::vector<USHORT> pids = { 0x11CB, 0x11CA, 0x1204, 0x1203 };
+    if (!HasUsbVidPid(ctx, 0x373B, { 0x11CB, 0x11CA, 0x1204, 0x1203 })) return;
 
     for (const auto& portInfo : FindUsbSerialPorts(0x373B, pids)) {
         const Model* model = nullptr;
@@ -616,6 +626,7 @@ void PollRazerKrakenV3Pro(PollContext& ctx) {
 
 void PollSonyInzoneSerial(PollContext& ctx) {
     if (ctx.IsClaimed(0x054C, 0x0E53)) return;
+    if (!HasUsbVidPid(ctx, 0x054C, { 0x0E53 })) return;
     for (const auto& portInfo : FindUsbSerialPorts(0x054C, { 0x0E53 })) {
         MacSerialPort port(portInfo.calloutPath, 460800, true);
         if (!port.ok()) continue;
@@ -807,4 +818,3 @@ void PollHidBatteryClass(PollContext& ctx) {
     }
 }
 
-#endif  // __APPLE__

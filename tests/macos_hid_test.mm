@@ -974,15 +974,27 @@ void TestHelpersAndHostEnum() {
     assert(KindFromCollections({ kbd, pad }, 0x1234, 0x5678) == DeviceKind::Gamepad);
     assert(KindFromCollections({ kbd, pad, mouse }, 0x1234, 0x5678) == DeviceKind::Mouse);
 
+    // Verify HidColl::registryId defaults to 0.
+    HidColl blank;
+    assert(blank.registryId == 0);
+
     // Live non-crashing host Mac enumeration & diagnostic dump.
     hid_test_hooks::ResetMockState(false);
     auto live = EnumHid();
     for (const auto& c : live) {
         assert(!c.path.empty());
         assert(c.vid != 0 || c.pid != 0);
+        assert(c.registryId != 0);
         (void)HidContainer(c.path);
         (void)HidProduct(c);
     }
+    // Bogus registryId with empty path must fail safely without crashing.
+    HidColl bogus;
+    bogus.vid = 0xFFFF;
+    bogus.pid = 0xFFFF;
+    bogus.registryId = 0xDEADBEEF12345678ULL;
+    HidDev bogusDev;
+    assert(!bogusDev.Open(bogus));
     auto extras = DumpMacosExtras();
     assert(!extras.empty());
 }

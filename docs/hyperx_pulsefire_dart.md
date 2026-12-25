@@ -6,17 +6,17 @@ NGENUITY:
 - [santeri3700/hyperx_pulsefire_dart_reverse_engineering](https://github.com/santeri3700/hyperx_pulsefire_dart_reverse_engineering) (CC0), `protocol/index.md`
 - [radoslavchobanov/PlasmaNGenuity](https://github.com/radoslavchobanov/PlasmaNGenuity) (MIT), an implementation based on those notes, `plasmangenuity/drivers/hyperx/protocol.py`
 
-Read on hardware (Windows, 2026-11-20 and 2026-11-21): a `0951:16E1` dongle answered the heartbeat with 74%, and
+Read on hardware (the host, 2026-11-20 and 2026-11-21): a `0951:16E1` dongle answered the heartbeat with 74%, and
 later with 69% while NGENUITY showed 69%. The charging flag has not yet been observed.
 
 ## Device
 
-| Product | USB ID | Interface | Usage page : usage | Input / output / feature (Windows) |
+| Product | USB ID | Interface | Usage page : usage | Input / output / feature (the host) |
 |---|---|---|---|---|
 | Pulsefire Dart, 2.4 GHz dongle | `0951:16E1` | 2 | `FF00:0001` | 65 / 65 / 65 bytes |
 | Pulsefire Dart, USB cable | `0951:16E2` | | `FF13` (not handled) | |
 
-The 65-byte Windows lengths are the 64-byte reports plus the report ID byte. The dongle also exposes the standard
+The 65-byte the host lengths are the 64-byte reports plus the report ID byte. The dongle also exposes the standard
 keyboard (interface 1), mouse (interface 0) and consumer-control collections. The driver only opens the `FF00`
 collection.
 

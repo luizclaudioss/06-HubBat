@@ -11,15 +11,17 @@ static Combo C(unsigned mods, unsigned vk) { return Combo{ mods, vk }; }
 int main() {
     // Names and parsing
     assert(ComboText(C(kCtrl | kAlt | kShift, 'M')) == L"Ctrl+Alt+Shift+M");
-    assert(ComboText(C(kWin | kShift, 'S')) == L"Win+Shift+S");
+    assert(ComboText(C(kCmd | kShift, 'S')) == L"Cmd+Shift+S");
     assert(ComboText(C(kCtrl, 0x70 + 11)) == L"Ctrl+F12");
     assert(ComboText(C(kCtrl | kAlt, 0)) == L"Ctrl+Alt");
     Combo c;
     assert(ParseCombo(L"ctrl + alt + shift + m", c) && c == C(kCtrl | kAlt | kShift, 'M'));
-    assert(ParseCombo(L"Win+Shift+S", c) && c == C(kWin | kShift, 'S'));
+    assert(ParseCombo(L"Cmd+Shift+S", c) && c == C(kCmd | kShift, 'S'));
+    assert(ParseCombo(L"Cmd+Shift+S", c) && c == C(kCmd | kShift, 'S'));  // legacy spelling accepted
+    assert(ParseCombo(L"Option+F4", c) && c == C(kAlt, 0x73));
     assert(ParseCombo(L"Strg+Del", c) && c == C(kCtrl, 0x2E));
-    assert(ParseCombo(L"Win++", c) && c == C(kWin, 0xBB));
-    assert(ParseCombo(L"Win+Num +", c) && c == C(kWin, 0x6B));
+    assert(ParseCombo(L"Cmd++", c) && c == C(kCmd, 0xBB));
+    assert(ParseCombo(L"Cmd+Num +", c) && c == C(kCmd, 0x6B));
     assert(ParseCombo(L"Ctrl+Num +", c) && c == C(kCtrl, 0x6B));
     assert(ParseCombo(L"Alt+F4", c) && c == C(kAlt, 0x73));
     assert(!ParseCombo(L"Ctrl+Alt", c));
@@ -41,12 +43,12 @@ int main() {
     b.enabled = false;
     b.action = Action::DefaultDevice;
     b.combo = { kCtrl | kAlt, '1' };
-    b.deviceId = L"{0.0.0.00000000}.{abc}";
-    b.deviceName = L"Speakers\t(Realtek)";
+    b.deviceId = L"AppleUSBAudioEngine:1234";
+    b.deviceName = L"Speakers\t(External)";
     Binding r;
     assert(FromLine(ToLine(b), r));
     assert(!r.enabled && r.action == Action::DefaultDevice && r.combo == b.combo && r.deviceId == b.deviceId);
-    assert(r.deviceName == L"Speakers (Realtek)");
+    assert(r.deviceName == L"Speakers (External)");
     assert(!FromLine(L"1\t3\t3\t49", r));        // device action without a device
     assert(!FromLine(L"1\t9\t3\t49\tid\tn", r));  // unknown action
     assert(!FromLine(L"1\t0\t3\t0", r));          // no key
@@ -60,13 +62,13 @@ int main() {
     Binding sw;
     sw.action = Action::SwitchOutput;
     sw.combo = DefaultCombo(Action::SwitchOutput);
-    sw.cycle = { { L"{a}", L"Headset" }, { L"{b}", L"Speakers\t(Realtek)" }, { L"{c}", L"Monitor" } };
+    sw.cycle = { { L"uid-a", L"Headset" }, { L"uid-b", L"Speakers\t(External)" }, { L"uid-c", L"Monitor" } };
     assert(FromLine(ToLine(sw), r));
-    assert(r.action == Action::SwitchOutput && r.cycle.size() == 3 && r.cycle[1].id == L"{b}" && r.cycle[1].name == L"Speakers (Realtek)");
+    assert(r.action == Action::SwitchOutput && r.cycle.size() == 3 && r.cycle[1].id == L"uid-b" && r.cycle[1].name == L"Speakers (External)");
     assert(ComboText(r.combo) == L"Ctrl+Alt+Shift+O" && ComboText(DefaultCombo(Action::SwitchInput)) == L"Ctrl+Alt+Shift+I");
-    assert(!FromLine(L"1\t4\t7\t79\t{a}\tHeadset", r));  // a switch needs two devices
-    assert(FromLine(L"1\t5\t7\t73\t{a}\tMic\t{b}\tCam", r) && r.action == Action::SwitchInput && r.cycle.size() == 2);
-    assert(!FromLine(L"1\t7\t7\t73\t{a}\tMic\t{b}\tCam", r));  // unknown action
+    assert(!FromLine(L"1\t4\t7\t79\tuid-a\tHeadset", r));  // a switch needs two devices
+    assert(FromLine(L"1\t5\t7\t73\tuid-a\tMic\tuid-b\tCam", r) && r.action == Action::SwitchInput && r.cycle.size() == 2);
+    assert(!FromLine(L"1\t7\t7\t73\tuid-a\tMic\tuid-b\tCam", r));  // unknown action
     // Open app volumes: no device
     assert(FromLine(L"1\t6\t7\t86\t\t", r) && r.action == Action::AppVolumes && r.deviceId.empty());
     assert(ComboText(DefaultCombo(Action::AppVolumes)) == L"Ctrl+Alt+Shift+V" && Lookup(DefaultCombo(Action::AppVolumes)).empty());
@@ -74,24 +76,24 @@ int main() {
 
     // Switch output device: which device comes next
     const std::vector<std::wstring> two = { L"A", L"B" }, three = { L"A", L"B", L"C" };
-    assert(NextDevice(two, L"A", two) == 1);  // two devices toggle
+    assert(NextDevice(two, L"A", two) == 1);
     assert(NextDevice(two, L"B", two) == 0);
-    assert(NextDevice(three, L"A", three) == 1);  // three cycle in order
+    assert(NextDevice(three, L"A", three) == 1);
     assert(NextDevice(three, L"B", three) == 2);
     assert(NextDevice(three, L"C", three) == 0);
-    assert(NextDevice(three, L"X", three) == 0);  // current default not in the list: the first one
+    assert(NextDevice(three, L"X", three) == 0);
     assert(NextDevice(three, L"", three) == 0);
-    assert(NextDevice(three, L"X", { L"B", L"C" }) == 1);  // ... the first one that is there
-    assert(NextDevice(three, L"A", { L"A", L"C" }) == 2);  // a missing device is skipped
-    assert(NextDevice(three, L"C", { L"B", L"C" }) == 1);  // skipped when wrapping around too
+    assert(NextDevice(three, L"X", { L"B", L"C" }) == 1);
+    assert(NextDevice(three, L"A", { L"A", L"C" }) == 2);
+    assert(NextDevice(three, L"C", { L"B", L"C" }) == 1);
     assert(NextDevice(three, L"B", { L"A", L"B" }) == 0);
-    assert(NextDevice(three, L"A", { L"A" }) == -1);       // fewer than two there
+    assert(NextDevice(three, L"A", { L"A" }) == -1);
     assert(NextDevice(three, L"A", {}) == -1);
-    assert(NextDevice({ L"A" }, L"B", { L"A", L"B" }) == -1);  // fewer than two listed
-    assert(NextDevice({ L"A", L"A" }, L"A", { L"A" }) == -1);  // the same device twice is one device
-    assert(NextDevice(three, L"B", { L"A", L"B", L"C", L"Z" }) == 2);  // other devices don't matter
+    assert(NextDevice({ L"A" }, L"B", { L"A", L"B" }) == -1);
+    assert(NextDevice({ L"A", L"A" }, L"A", { L"A" }) == -1);
+    assert(NextDevice(three, L"B", { L"A", L"B", L"C", L"Z" }) == 2);
 
-    // Catalog: every row parses, lookups and search work
+    // macOS catalog: every row parses, lookups and search work
     size_t rows = 0;
     const CatalogRow* raw = CatalogRows(rows);
     for (size_t i = 0; i < rows; i++) {
@@ -103,19 +105,19 @@ int main() {
         assert(ok);
     }
     assert(Catalog().size() > rows);  // digit rows expanded
-    auto lock = Lookup(C(kWin, 'L'));
-    assert(lock.size() == 1 && lock[0]->what == L"Lock the PC" && lock[0]->global);
-    assert(Lookup(C(kCtrl | kAlt | kShift, 'M')).empty());  // the default mic shortcut is free
+    auto lock = Lookup(C(kCmd | kCtrl, 'Q'));
+    assert(lock.size() == 1 && lock[0]->what == L"Lock screen immediately" && lock[0]->global);
+    assert(Lookup(C(kCtrl | kAlt | kShift, 'M')).empty());
     assert(Lookup(C(kCtrl | kAlt | kShift, 'D')).empty());
-    assert(!Lookup(C(kCtrl | kShift, 'M')).empty());          // Discord / Teams mute
-    assert(Lookup(C(kWin, '5')).size() == 1);
-    assert(Search(L"win+l").size() == 1);
+    assert(!Lookup(C(kCmd | kShift, 'M')).empty());  // Discord / Teams mute
+    assert(Lookup(C(kCmd | kShift, '5')).size() == 1);
+    assert(Search(L"cmd+space").size() == 1);
     assert(Search(L"screenshot").size() >= 3);
     assert(Search(L"DISCORD").size() >= 2);
-    auto winDigit = Search(L"win");
-    size_t taskbarRows = 0;
-    for (auto* k : winDigit) if (k->what == L"Open the pinned taskbar app in that position") taskbarRows++;
-    assert(taskbarRows == 1);  // a digit group is listed once
+    auto cmdDigit = Search(L"cmd");
+    size_t tabRows = 0;
+    for (auto* k : cmdDigit) if (k->what == L"Switch to that tab") tabRows++;
+    assert(tabRows == 1);  // digit group shown once
     for (auto* k : Search(L"ctrl+alt")) assert((k->combo.mods & (kCtrl | kAlt)) == (kCtrl | kAlt));
     assert(Search(L"").size() < Catalog().size());
     assert(Search(L"zzzz-no-such-thing").empty());

@@ -1,5 +1,4 @@
-#ifdef __APPLE__
-
+#import "poll_cache.h"
 #import "storage_macos.h"
 #include "../devices.h"
 #include "../drivers/battery_sanity.h"
@@ -20,10 +19,17 @@
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
+#include <mutex>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
+
+// Implemented in bt_macos.mm
+void BeginBtPollCycle(const PollContext& ctx);
+void EndBtPollCycle();
+void ShutdownBluetooth();
 
 namespace {
 
@@ -86,6 +92,32 @@ std::string ExtractInstanceToken(const std::wstring& path) {
 }
 
 IOHIDDeviceRef OpenMatchingIoHidDevice(const HidColl& target) {
+    if (target.registryId != 0) {
+        CFMutableDictionaryRef match = IORegistryEntryIDMatching(target.registryId);
+        if (match) {
+            io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+            if (svc != IO_OBJECT_NULL) {
+                CFTypeRef vRef = IORegistryEntryCreateCFProperty(svc, CFSTR(kIOHIDVendorIDKey), kCFAllocatorDefault, 0);
+                CFTypeRef pRef = IORegistryEntryCreateCFProperty(svc, CFSTR(kIOHIDProductIDKey), kCFAllocatorDefault, 0);
+                int64_t vid = 0, pid = 0;
+                CfNumToInt64(vRef, vid);
+                CfNumToInt64(pRef, pid);
+                if (vRef) CFRelease(vRef);
+                if (pRef) CFRelease(pRef);
+                if ((USHORT)vid == target.vid && (USHORT)pid == target.pid) {
+                    IOHIDDeviceRef dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc);
+                    IOObjectRelease(svc);
+                    if (dev) {
+                        if (IOHIDDeviceOpen(dev, kIOHIDOptionsTypeNone) == kIOReturnSuccess) return dev;
+                        CFRelease(dev);
+                    }
+                } else {
+                    IOObjectRelease(svc);
+                }
+            }
+        }
+    }
+
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iter) != KERN_SUCCESS ||
         iter == IO_OBJECT_NULL)
@@ -154,6 +186,19 @@ bool IsBatteryUsage(uint32_t page, uint32_t usage) {
 }  // namespace
 
 void PollGenericHid(PollContext& ctx) {
+    static std::mutex s_negMu;
+    static macos_eff::NegativeProbeCache s_negCache;
+
+    std::unordered_set<uint64_t> liveIds;
+    liveIds.reserve(ctx.colls.size());
+    for (const auto& c : ctx.colls) {
+        if (c.registryId != 0) liveIds.insert(c.registryId);
+    }
+    {
+        std::lock_guard<std::mutex> lk(s_negMu);
+        s_negCache.PruneTo(liveIds);
+    }
+
     // Never probe drawing tablets / pen displays (Digitizers page 0x0D).
     std::vector<std::pair<USHORT, USHORT>> digitizers;
     for (const auto& c : ctx.colls) {
@@ -167,6 +212,11 @@ void PollGenericHid(PollContext& ctx) {
         if (std::find(digitizers.begin(), digitizers.end(), std::make_pair(c.vid, c.pid)) != digitizers.end()) continue;
         if (!ctx.btContainers.empty() && ctx.btContainers.count(HidContainer(c.path))) continue;
         if (!probed.insert({ c.vid, c.pid }).second) continue;
+
+        {
+            std::lock_guard<std::mutex> lk(s_negMu);
+            if (s_negCache.Contains(c.registryId)) continue;
+        }
 
         IOHIDDeviceRef dev = OpenMatchingIoHidDevice(c);
         if (!dev) continue;
@@ -224,7 +274,11 @@ void PollGenericHid(PollContext& ctx) {
         IOHIDDeviceClose(dev, kIOHIDOptionsTypeNone);
         CFRelease(dev);
 
-        if (pct < 0) continue;
+        if (pct < 0) {
+            std::lock_guard<std::mutex> lk(s_negMu);
+            s_negCache.Insert(c.registryId);
+            continue;
+        }
 
         DeviceStatus s;
         s.name = HidProduct(c);
@@ -241,11 +295,6 @@ void PollGenericHid(PollContext& ctx) {
     }
 }
 
-void PollHeadsetControl(PollContext&) {}
-void PollPhoneLink(PollContext&) {}
-void PollXInput(PollContext&) {}
-DWORD LastGamepadActivityTick() { return 0; }
-
 std::vector<DeviceStatus> PollAllDevices() {
     PollContext ctx;
     ctx.seenBefore = &battery_history::KeysAtStartup();
@@ -257,6 +306,11 @@ std::vector<DeviceStatus> PollAllDevices() {
                         }),
                         ctx.colls.end());
     }
+
+    struct BtCycleGuard {
+        explicit BtCycleGuard(const PollContext& c) { BeginBtPollCycle(c); }
+        ~BtCycleGuard() { EndBtPollCycle(); }
+    } btGuard(ctx);
 
     PollZebronics(ctx);
     PollSinowealthReceiver(ctx);
@@ -380,7 +434,8 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollMojhon(ctx);
     PollSonyPulse3d(ctx);
     PollAirPods(ctx);
-    PollPhoneLink(ctx);
+    PollIosDevices(ctx);
+    PollWatchDevices(ctx);
     PollGalaxyBuds(ctx);
     PollNothingEar(ctx);
     PollSonyHeadphones(ctx);
@@ -394,13 +449,11 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollPressPlayIcarus(ctx);
     PollMl903Nearlink(ctx);
     PollHidBatteryClass(ctx);
-    PollHeadsetControl(ctx);
     PollJblSpeaker(ctx);
     PollBluetooth(ctx);
     PollGenericHid(ctx);
     PollAutoDetect(ctx);
     PollArmorX(ctx);
-    PollXInput(ctx);
     PollUnsupported(ctx);
     TagBluetoothControllers(ctx);
     return DedupeByKey(std::move(ctx.out));
@@ -418,11 +471,15 @@ std::wstring DumpHidCollections() {
     out += DumpXentaFrames();
     out += DumpAstroFrames();
     out += DumpAirPodsStatus();
+    out += DumpIosDevices();
+    out += DumpWatchDevices();
     return out;
 }
 
 void ShutdownDevices() {
     ShutdownAirPods();
+    ShutdownIosDevices();
+    ShutdownWatchDevices();
+    ShutdownBluetooth();
 }
 
-#endif  // __APPLE__

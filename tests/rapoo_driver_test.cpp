@@ -26,14 +26,14 @@ std::vector<BYTE> Status(bool cable, BYTE percent = 25) {
 }
 }  // namespace
 
-// Stand-ins for the Win32 HID transport. The production driver is linked unchanged.
+// Stand-ins for the platform HID transport. The production driver is linked unchanged.
 bool HidDev::Open(const HidColl& c) {
     c_ = c;
-    h_ = reinterpret_cast<HANDLE>(1);
+    fd_ = 1;
     ++opens;
     return true;
 }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 // The VT3SE query (feature report out, input report back) is not exercised here: no 189F collection.
 bool HidDev::OpenReadOnly(const HidColl& c) { return Open(c); }
 bool HidDev::OpenFeatureOnly(const HidColl& c) { return Open(c); }

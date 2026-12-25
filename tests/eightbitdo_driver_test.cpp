@@ -34,9 +34,9 @@ PollContext Poll(const HidColl& c, std::vector<std::vector<BYTE>> reports) {
 }
 }  // namespace
 
-bool HidDev::Open(const HidColl& c) { c_ = c; h_ = reinterpret_cast<HANDLE>(1); overlapped_ = true; return true; }
+bool HidDev::Open(const HidColl& c) { c_ = c; fd_ = 1; return true; }
 bool HidDev::OpenReadOnly(const HidColl& c) { return Open(c); }
-void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+void HidDev::Close() { fd_ = -1; }
 void HidDev::Flush() {}
 bool HidDev::Write(const std::vector<BYTE>&, int) { ++writes; return true; }
 bool HidDev::GetFeature(BYTE, std::vector<BYTE>&) { return false; }

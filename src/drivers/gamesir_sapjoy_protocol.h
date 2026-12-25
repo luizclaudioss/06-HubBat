@@ -14,7 +14,7 @@
 //   reply [4] id, [5..6] firmware, [7..12] MAC, [13] battery, [14] type
 //   battery 0..100 = percent, 255 = charging, >100 (and not 255) is clamped to 100 by the vendor app.
 //
-// Kept free of Win32 so a captured reply can be decoded in a unit test without hardware.
+// Kept free of platform so a captured reply can be decoded in a unit test without hardware.
 #include <array>
 #include <cstddef>
 #include <cstdint>
