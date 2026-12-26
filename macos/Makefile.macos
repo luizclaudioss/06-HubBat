@@ -34,6 +34,7 @@ FRAMEWORKS := \
     -framework UserNotifications \
     -framework ServiceManagement \
     -framework Security \
+    -framework SystemConfiguration \
     -framework Carbon
 
 DRIVERS := $(sort $(wildcard src/drivers/*.cpp))
@@ -277,7 +278,7 @@ test: build/version.h $(OBJ_CPP) build/macos/obj/macos/storage_macos.o build/mac
 	    -framework AppKit -framework Foundation -framework ImageIO -framework Carbon; \
 	run_mm  macos_watch_sync_test tests/macos_watch_sync_test.mm \
 	    $(CORE_OBJ)/macos/watch_sync_macos.o $(CORE_OBJ)/macos/storage_macos.o \
-	    -framework AppKit -framework Foundation -framework ImageIO -framework Security; \
+	    -framework AppKit -framework Foundation -framework ImageIO -framework Security -framework SystemConfiguration; \
 	echo "=== All 145 tests passed ==="
 
 verify: $(APP_BUNDLE)

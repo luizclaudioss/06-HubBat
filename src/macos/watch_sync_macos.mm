@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #include <arpa/inet.h>
 #include <dns_sd.h>
 #include <fcntl.h>
@@ -200,6 +201,19 @@ std::string GenerateHexToken128() {
 }
 
 std::string DiscoverHostName() {
+    if (CFStringRef localName = SCDynamicStoreCopyLocalHostName(nullptr)) {
+        char buf[256] = {};
+        bool ok = CFStringGetCString(localName, buf, sizeof(buf), kCFStringEncodingUTF8);
+        CFRelease(localName);
+        if (ok && buf[0] != '\0') {
+            std::string host(buf);
+            while (!host.empty() && host.back() == '.') host.pop_back();
+            if (!host.empty()) {
+                if (host.find('.') == std::string::npos) host += ".local";
+                return host;
+            }
+        }
+    }
     char buf[256] = {};
     if (::gethostname(buf, sizeof(buf) - 1) != 0 || buf[0] == '\0') {
         return "localhost";
@@ -813,7 +827,7 @@ void HandleClientReadableOnNetQueue(const std::shared_ptr<ClientConn>& conn) {
 
 void AcceptLoopOnNetQueue(int listenFd, uint64_t expectedGen) {
     while (true) {
-        struct sockaddr_in peer{};
+        struct sockaddr_storage peer{};
         socklen_t peerLen = sizeof(peer);
         int clientFd = ::accept(listenFd, reinterpret_cast<struct sockaddr*>(&peer), &peerLen);
         if (clientFd < 0) {
@@ -927,39 +941,72 @@ void StopServer() {
 bool StartServer(uint16_t requestedPort, bool allowLan, uint16_t& outPort, std::string* outErr) {
     StopServer();
 
-    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    int fd = -1;
+    uint16_t actualPort = 0;
+
+    if (allowLan) {
+        // Prefer dual-stack IPv6 (accepts both IPv6 and IPv4) so Bonjour .local IPv6 resolution works immediately.
+        int v6fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+        if (v6fd >= 0) {
+            int one = 1;
+            int zero = 0;
+            (void)::setsockopt(v6fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+            bool configured = (::setsockopt(v6fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof(zero)) == 0) &&
+                              SetNonBlockingAndCloexec(v6fd);
+            struct sockaddr_in6 addr6{};
+            addr6.sin6_family = AF_INET6;
+            addr6.sin6_addr = in6addr_any;
+            addr6.sin6_port = htons(requestedPort);
+            if (configured && ::bind(v6fd, reinterpret_cast<const struct sockaddr*>(&addr6), sizeof(addr6)) == 0) {
+                struct sockaddr_in6 bound6{};
+                socklen_t bound6Len = sizeof(bound6);
+                if (::getsockname(v6fd, reinterpret_cast<struct sockaddr*>(&bound6), &bound6Len) == 0) {
+                    fd = v6fd;
+                    actualPort = ntohs(bound6.sin6_port);
+                } else {
+                    ::close(v6fd);
+                }
+            } else {
+                ::close(v6fd);
+            }
+        }
+    }
+
     if (fd < 0) {
-        if (outErr) *outErr = std::string("socket failed: ") + std::strerror(errno);
-        return false;
-    }
+        fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) {
+            if (outErr) *outErr = std::string("socket failed: ") + std::strerror(errno);
+            return false;
+        }
 
-    int one = 1;
-    (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (!SetNonBlockingAndCloexec(fd)) {
-        if (outErr) *outErr = "failed to configure socket";
-        ::close(fd);
-        return false;
-    }
+        int one = 1;
+        (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (!SetNonBlockingAndCloexec(fd)) {
+            if (outErr) *outErr = "failed to configure socket";
+            ::close(fd);
+            return false;
+        }
 
-    struct sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = allowLan ? htonl(INADDR_ANY) : htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(requestedPort);
+        struct sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = allowLan ? htonl(INADDR_ANY) : htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(requestedPort);
 
-    if (::bind(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-        if (outErr) *outErr = std::string("bind failed: ") + std::strerror(errno);
-        ::close(fd);
-        return false;
-    }
+        if (::bind(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+            if (outErr) *outErr = std::string("bind failed: ") + std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
 
-    struct sockaddr_in bound{};
-    socklen_t boundLen = sizeof(bound);
-    if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&bound), &boundLen) != 0) {
-        if (outErr) *outErr = std::string("getsockname failed: ") + std::strerror(errno);
-        ::close(fd);
-        return false;
+        struct sockaddr_in bound{};
+        socklen_t boundLen = sizeof(bound);
+        if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&bound), &boundLen) != 0) {
+            if (outErr) *outErr = std::string("getsockname failed: ") + std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
+        actualPort = ntohs(bound.sin_port);
     }
-    const uint16_t actualPort = ntohs(bound.sin_port);
 
     if (::listen(fd, 16) != 0) {
         if (outErr) *outErr = std::string("listen failed: ") + std::strerror(errno);
