@@ -187,12 +187,9 @@ void PollBeitong(PollContext& ctx);    // BEITONG KP20 / KP40D on their 2.4 GHz 
 void PollAirPods(PollContext& ctx);   // Apple AirPods / Beats (AAP L2CAP 1% or BLE fallback)
 void ShutdownAirPods();
 std::wstring DumpAirPodsStatus();
-void PollIosDevices(PollContext& ctx);  // Apple iPhone / iPad / iPod over USB or Wi-Fi Sync (MobileDevice)
+void PollIosDevices(PollContext& ctx);  // Apple iPhone / iPad / iPod over USB or Wi-Fi (MobileDevice + cross-subnet lockdownd)
 std::wstring DumpIosDevices();
 void ShutdownIosDevices();
-void PollWatchDevices(PollContext& ctx);  // Apple Watch (Companion Sync / MobileDevice)
-std::wstring DumpWatchDevices();
-void ShutdownWatchDevices();
 void PollGalaxyBuds(PollContext& ctx); // Samsung Galaxy Buds (Bluetooth RFCOMM, not HID)
 void PollNothingEar(PollContext& ctx); // Nothing / CMF Ear earbuds (Bluetooth RFCOMM NT Link, not HID)
 void PollSonyHeadphones(PollContext& ctx); // Sony WH / WF headphones and earbuds (Bluetooth RFCOMM, not HID)

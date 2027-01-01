@@ -553,4 +553,114 @@ inline std::vector<SpBtDevice> ParseSpBluetoothJson(const std::string& json) {
     return out;
 }
 
+struct FreshClassicBtDevice {
+    uint64_t addr = 0;
+    std::wstring addrHexLower;
+    std::wstring name;
+    uint32_t classOfDevice = 0;
+    uint16_t vid = 0;
+    uint16_t pid = 0;
+    int single = -1;
+    int left = -1;
+    int right = -1;
+    int casePct = -1;
+
+    bool HasAnyBattery() const {
+        return single >= 0 || left >= 0 || right >= 0 || casePct >= 0;
+    }
+};
+
+// Parses tab-separated lines from `hubbat --bt-classic-probe`:
+// <addrHexLower>\t<cod>\t<vid>\t<pid>\t<single>\t<left>\t<right>\t<case>\t<nameUtf8>
+inline std::vector<FreshClassicBtDevice> ParseFreshClassicBtLines(const std::string& text) {
+    auto parseUInt = [](const std::string& s, uint64_t maxVal, uint64_t& out) -> bool {
+        if (s.empty()) return false;
+        uint64_t acc = 0;
+        for (unsigned char ch : s) {
+            if (ch < '0' || ch > '9') return false;
+            uint64_t d = static_cast<uint64_t>(ch - '0');
+            if (acc > (maxVal - d) / 10ULL) return false;
+            acc = acc * 10ULL + d;
+        }
+        out = acc;
+        return true;
+    };
+    auto parseSignedInt = [](const std::string& s, int& out) -> bool {
+        if (s.empty()) return false;
+        size_t i = 0;
+        bool neg = false;
+        if (s[i] == '-') {
+            neg = true;
+            ++i;
+        }
+        if (i >= s.size()) return false;
+        int acc = 0;
+        for (; i < s.size(); ++i) {
+            unsigned char ch = static_cast<unsigned char>(s[i]);
+            if (ch < '0' || ch > '9') return false;
+            int d = static_cast<int>(ch - '0');
+            if (acc > 100000) return false;
+            acc = acc * 10 + d;
+        }
+        out = neg ? -acc : acc;
+        return true;
+    };
+
+    std::vector<FreshClassicBtDevice> out;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        std::string line = (end == std::string::npos) ? text.substr(pos) : text.substr(pos, end - pos);
+        pos = (end == std::string::npos) ? text.size() : (end + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+
+        std::vector<std::string> cols;
+        size_t cStart = 0;
+        for (int k = 0; k < 8; ++k) {
+            size_t tab = line.find('\t', cStart);
+            if (tab == std::string::npos) {
+                cols.clear();
+                break;
+            }
+            cols.push_back(line.substr(cStart, tab - cStart));
+            cStart = tab + 1;
+        }
+        if (cols.size() != 8) continue;
+        std::string nameUtf8 = line.substr(cStart);
+
+        uint64_t addr = ParseMacAddress(cols[0]);
+        if (!addr) continue;
+
+        uint64_t cod = 0, vid = 0, pid = 0;
+        int rawSingle = -1, rawLeft = -1, rawRight = -1, rawCase = -1;
+        if (!parseUInt(cols[1], 0xFFFFFFFFULL, cod) ||
+            !parseUInt(cols[2], 0xFFFFULL, vid) ||
+            !parseUInt(cols[3], 0xFFFFULL, pid) ||
+            !parseSignedInt(cols[4], rawSingle) ||
+            !parseSignedInt(cols[5], rawLeft) ||
+            !parseSignedInt(cols[6], rawRight) ||
+            !parseSignedInt(cols[7], rawCase)) {
+            continue;
+        }
+
+        SanitizedBtBattery bat = SanitizeGenericLevels(rawSingle, rawLeft, rawRight, rawCase, false);
+        if (!bat.HasAny()) continue;
+
+        FreshClassicBtDevice dev;
+        dev.addr = addr;
+        dev.addrHexLower = FormatMacLower(addr);
+        dev.classOfDevice = static_cast<uint32_t>(cod);
+        dev.vid = static_cast<uint16_t>(vid);
+        dev.pid = static_cast<uint16_t>(pid);
+        dev.single = bat.single;
+        dev.left = bat.left;
+        dev.right = bat.right;
+        dev.casePct = bat.casePct;
+        dev.name = Utf8ToWide(nameUtf8);
+        out.push_back(std::move(dev));
+    }
+    return out;
+}
+
 }  // namespace bt_profiler

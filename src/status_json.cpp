@@ -81,7 +81,6 @@ const char* KindId(DeviceKind kind) {
         case DeviceKind::Keyboard: return "keyboard";
         case DeviceKind::Gamepad:  return "gamepad";
         case DeviceKind::Phone:    return "phone";
-        case DeviceKind::Watch:    return "watch";
         default:                   return "other";
     }
 }

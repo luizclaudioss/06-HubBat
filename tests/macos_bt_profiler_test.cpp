@@ -267,6 +267,38 @@ void TestMalformedJson() {
     assert(bt_profiler::ParseSpBluetoothJson("{\"other\": 123}").empty());
 }
 
+void TestFreshClassicBtLines() {
+    assert(bt_profiler::ParseFreshClassicBtLines("").empty());
+    assert(bt_profiler::ParseFreshClassicBtLines("\n\r\n").empty());
+
+    const std::string lines =
+        "41aa01368b9d\t2360344\t0\t0\t70\t-1\t-1\t-1\tBaseus Bowie E19\n"
+        "01:23:45:67:89:AB\t2360344\t1340\t4096\t0\t85\t90\t60\tDual Buds\r\n"
+        "aabbccddeeff\t2360344\t0\t0\t0\t0\t0\t0\tZero Uncharging Rejected\n"
+        "badmac\t2360344\t0\t0\t50\t-1\t-1\t-1\tBad Mac\n"
+        "41aa01368b9d\tnotnum\t0\t0\t50\t-1\t-1\t-1\tBad Cod\n"
+        "41aa01368b9d\t2360344\t0\t0\t101\t-1\t-1\t-1\tOut Of Range\n"
+        "incomplete\tline\n";
+
+    auto devs = bt_profiler::ParseFreshClassicBtLines(lines);
+    assert(devs.size() == 2);
+
+    assert(devs[0].addr == 0x41AA01368B9DULL);
+    assert(devs[0].addrHexLower == L"41aa01368b9d");
+    assert(devs[0].classOfDevice == 0x240418U);
+    assert(devs[0].vid == 0 && devs[0].pid == 0);
+    assert(devs[0].single == 70 && devs[0].left == -1 && devs[0].right == -1 && devs[0].casePct == -1);
+    assert(devs[0].name == L"Baseus Bowie E19");
+    assert(devs[0].HasAnyBattery());
+
+    assert(devs[1].addr == 0x0123456789ABULL);
+    assert(devs[1].addrHexLower == L"0123456789ab");
+    assert(devs[1].vid == 1340 && devs[1].pid == 4096);
+    assert(devs[1].single == -1 && devs[1].left == 85 && devs[1].right == 90 && devs[1].casePct == 60);
+    assert(devs[1].name == L"Dual Buds");
+    assert(devs[1].HasAnyBattery());
+}
+
 }  // namespace
 
 int main() {
@@ -276,6 +308,7 @@ int main() {
     TestScalarHelpers();
     TestSanitizeAndDedupe();
     TestMalformedJson();
+    TestFreshClassicBtLines();
     std::puts("macos_bt_profiler_test: ok");
     return 0;
 }

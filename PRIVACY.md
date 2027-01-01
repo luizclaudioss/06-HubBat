@@ -1,6 +1,6 @@
 # hubbat Privacy Policy
 
-*Last updated: December 24, 2026*
+*Last updated: December 28, 2026*
 
 hubbat monitors the battery levels of your wireless devices on macOS. It runs locally on your Mac
 and does not collect, track, or sell personal data. There are no ads, analytics, user accounts,
@@ -10,17 +10,13 @@ update checks, or outbound Internet requests.
 
 Everything hubbat reads stays on your Mac and is never sent anywhere:
 
-- battery levels, names, and IDs of your connected devices (including paired Apple Watch battery readings sent from your iPhone);
-- your preferences, custom device names, keyboard shortcuts, Apple Watch Companion Sync pairing token/state (`watch_state.tsv`), and battery history (stored under `~/Library/Application Support/hubbat`);
+- battery levels, names, and IDs of your connected wireless devices and paired iPhone/iPad;
+- your preferences, custom device names, keyboard shortcuts, last-known local network IPs for paired iPhone/iPad (`IosLastIps`), and battery history (stored under `~/Library/Application Support/hubbat`);
 - audio device mute/volume states and active media player status (read locally via CoreAudio and AppKit).
 
-## Apple Watch Companion Sync (Local Network Only)
+## Local Network (iPhone / iPad)
 
-When you opt in to **Apple Watch Companion Sync**:
-
-- hubbat runs a local HTTP/1.1 receiver on your Mac (default port `49321`) and advertises `_hubbat._tcp` on your local network via Bonjour when LAN access is enabled.
-- All incoming Watch updates are authenticated with a per-Mac random 128-bit pairing token generated locally using macOS `SecRandomCopyBytes`.
-- Readings flow directly from your iPhone to your Mac on your local network (or loopback only if LAN access is unchecked) and are never routed through external servers or cloud relays.
+When a paired iPhone or iPad is on another subnet of your local home network (for example, behind a second router/modem), hubbat reads its battery directly over your local network using macOS's existing pairing record from `usbmuxd` and an encrypted TLS session to port `62078`. No data leaves your home network.
 
 ## Diagnostics
 

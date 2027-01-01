@@ -98,12 +98,59 @@ void TestDeviceClassAndStatusMapping() {
     assert(ToDeviceStatus(fallback).name == L"iPhone");
 }
 
+void TestCrossSubnetHelpers() {
+    using namespace ios_battery;
+    assert(IsPrivateIpv4HostOrder(0xC0A80101U));   // 192.168.1.1
+    assert(IsPrivateIpv4HostOrder(0xC0A81F01U));   // 192.168.31.1
+    assert(IsPrivateIpv4HostOrder(0x0A000001U));   // 10.0.0.1
+    assert(IsPrivateIpv4HostOrder(0xAC100001U));   // 172.16.0.1
+    assert(IsPrivateIpv4HostOrder(0xAC1FFFFEU));   // 172.31.255.254
+    assert(!IsPrivateIpv4HostOrder(0xAC200001U));  // 172.32.0.1
+    assert(!IsPrivateIpv4HostOrder(0x08080808U));  // 8.8.8.8
+    assert(!IsPrivateIpv4HostOrder(0x64400001U));  // 100.64.0.1 (CGNAT)
+
+    assert(Subnet24Prefix(0xC0A80101U) == "192.168.1.");
+    assert(Subnet24Prefix(0xC0A81FABU) == "192.168.31.");
+
+    assert(ShouldRunCrossSubnetScan(1000, 0));
+    assert(ShouldRunCrossSubnetScan(500, 1000));
+    assert(!ShouldRunCrossSubnetScan(1000 + kCrossSubnetScanCooldownMs - 1, 1000));
+    assert(ShouldRunCrossSubnetScan(1000 + kCrossSubnetScanCooldownMs, 1000));
+
+    auto udids = ExtractKnownIosUdids({
+        L"ios:00008120-001241401107C01E",
+        L"logi:unit:1234",
+        L"ios:00008120-001241401107C01E",  // duplicate
+        L"ios:",
+        L"ios:bad udid!",
+        L"ios:00008101-000448D23A2BA01E",
+    });
+    assert(udids.size() == 2);
+    assert(udids[0] == "00008101-000448D23A2BA01E");
+    assert(udids[1] == "00008120-001241401107C01E");
+
+    // Synthetic PKCS#8 wrapping a fake PKCS#1 payload {0x30, 0x03, 0x02, 0x01, 0x00}
+    const std::vector<uint8_t> inner = { 0x30, 0x03, 0x02, 0x01, 0x00 };
+    const std::vector<uint8_t> pkcs8 = {
+        0x30, 0x0E,              // SEQUENCE len 14
+        0x02, 0x01, 0x00,        // version INTEGER 0
+        0x30, 0x02, 0x05, 0x00,  // AlgorithmIdentifier SEQUENCE { NULL }
+        0x04, 0x05,              // OCTET STRING len 5
+        0x30, 0x03, 0x02, 0x01, 0x00,
+    };
+    assert(UnwrapPkcs8ToPkcs1(pkcs8) == inner);
+    assert(UnwrapPkcs8ToPkcs1(inner) == inner);
+    const std::vector<uint8_t> truncated = { 0x30, 0x05, 0x02 };
+    assert(UnwrapPkcs8ToPkcs1(truncated) == truncated);
+}
+
 }  // namespace
 
 int main() {
     TestSelectBestTransport();
     TestShouldPollAndFreshness();
     TestDeviceClassAndStatusMapping();
+    TestCrossSubnetHelpers();
     std::printf("macos_ios_battery_test: PASS\n");
     return 0;
 }

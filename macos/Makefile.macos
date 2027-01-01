@@ -115,7 +115,7 @@ TEST_BIN := build/macos/tests
 DRV_OBJ  := build/macos/obj/drivers
 CORE_OBJ := build/macos/obj
 
-test: build/version.h $(OBJ_CPP) build/macos/obj/macos/storage_macos.o build/macos/obj/macos/hotkeys_macos.o build/macos/obj/macos/watch_sync_macos.o
+test: build/version.h $(OBJ_CPP) build/macos/obj/macos/storage_macos.o build/macos/obj/macos/hotkeys_macos.o
 	@mkdir -p $(TEST_BIN)
 	@echo "=== Running portable unit & protocol tests ==="
 	@set -e; \
@@ -158,7 +158,6 @@ test: build/version.h $(OBJ_CPP) build/macos/obj/macos/storage_macos.o build/mac
 	run_cpp logitech_g435_0adf_test tests/logitech_g435_0adf_test.cpp; \
 	run_cpp macos_bt_profiler_test tests/macos_bt_profiler_test.cpp; \
 	run_cpp macos_ios_battery_test tests/macos_ios_battery_test.cpp; \
-	run_cpp macos_watch_battery_test tests/macos_watch_battery_test.cpp; \
 	run_cpp multi_battery_test tests/multi_battery_test.cpp; \
 	run_cpp nothing_ear_protocol_test tests/nothing_ear_protocol_test.cpp; \
 	run_cpp nuphy_protocol_test tests/nuphy_protocol_test.cpp; \
@@ -276,10 +275,7 @@ test: build/version.h $(OBJ_CPP) build/macos/obj/macos/storage_macos.o build/mac
 	    $(CORE_OBJ)/macos/storage_macos.o $(CORE_OBJ)/macos/hotkeys_macos.o \
 	    $(CORE_OBJ)/battery_intelligence.o $(CORE_OBJ)/status_json.o \
 	    -framework AppKit -framework Foundation -framework ImageIO -framework Carbon; \
-	run_mm  macos_watch_sync_test tests/macos_watch_sync_test.mm \
-	    $(CORE_OBJ)/macos/watch_sync_macos.o $(CORE_OBJ)/macos/storage_macos.o \
-	    -framework AppKit -framework Foundation -framework ImageIO -framework Security -framework SystemConfiguration; \
-	echo "=== All 145 tests passed ==="
+	echo "=== All 143 tests passed ==="
 
 verify: $(APP_BUNDLE)
 	@echo "=== Verifying native architecture ==="
@@ -298,7 +294,6 @@ verify: $(APP_BUNDLE)
 	$(APP_BIN) --list --demo | grep -q "Razer DeathAdder V3 Pro"
 	@json_out="$$($(APP_BIN) --json --demo)"; \
 	echo "$$json_out" | grep -q '"key":"razer:demo"'; \
-	echo "$$json_out" | grep -q '"key":"watch:demo"'; \
 	echo "$$json_out" | grep -q '"key":"demo:offline-receiver"'
 	$(APP_BIN) --text --demo | grep -q "Razer DeathAdder V3 Pro"
 	$(APP_BIN) --dump >/dev/null

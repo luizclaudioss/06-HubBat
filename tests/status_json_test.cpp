@@ -24,7 +24,6 @@ void TestKinds() {
     assert(std::string(KindId(DeviceKind::Keyboard)) == "keyboard");
     assert(std::string(KindId(DeviceKind::Gamepad)) == "gamepad");
     assert(std::string(KindId(DeviceKind::Phone)) == "phone");
-    assert(std::string(KindId(DeviceKind::Watch)) == "watch");
     assert(std::string(KindId(DeviceKind::Other)) == "other");
 }
 
@@ -52,13 +51,6 @@ void TestDevice() {
     assert(Has(json, "\"connected\": true"));
     assert(Has(json, "\"low\": false"));
     assert(Has(json, "\"millivolts\": 2400"));
-
-    StatusDevice watch = Make(DeviceKind::Watch, L"Apple Watch Series 10", 76);
-    watch.via = L"iPhone (Companion Sync)";
-    std::string watchJson = BuildStatusJson({watch}, "snapshot", 15, "2026-11-17T10:00:00Z");
-    assert(Has(watchJson, "\"kind\": \"watch\""));
-    assert(Has(watchJson, "\"via\": \"iPhone (Companion Sync)\""));
-    assert(Has(watchJson, "\"percent\": 76"));
 }
 
 void TestAsleepKeepsLastKnown() {

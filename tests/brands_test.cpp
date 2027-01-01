@@ -36,9 +36,6 @@ int main() {
     Expect(L"inzone:0001", L"INZONE H9", 0, K::Headset, Accent::PlayStation);
     Expect(L"galaxybuds:x", L"Buds3 Pro", 0, K::Headset, Accent::Galaxy);
     Expect(L"airpods:x", L"Pods", 0, K::Headset, Accent::Apple);
-    Expect(L"watch:primary", L"My Watch", 0, K::Watch, Accent::Apple);
-    Expect(L"watch:demo", L"Apple Watch Series 10", 0x05AC, K::Watch, Accent::Apple);
-    Expect(L"bt:{x}", L"Apple Watch Ultra 2", 0, K::Watch, Accent::Apple);
     Expect(L"jabra:x", L"Evolve2 65", 0, K::Headset, Accent::Jabra);
     Expect(L"jbl:x", L"Quantum 910", 0, K::Headset, Accent::Jbl);
     Expect(L"coolermaster:x", L"MM712", 0, K::Mouse, Accent::CoolerMaster);

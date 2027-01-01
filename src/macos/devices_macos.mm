@@ -435,7 +435,6 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollSonyPulse3d(ctx);
     PollAirPods(ctx);
     PollIosDevices(ctx);
-    PollWatchDevices(ctx);
     PollGalaxyBuds(ctx);
     PollNothingEar(ctx);
     PollSonyHeadphones(ctx);
@@ -472,14 +471,12 @@ std::wstring DumpHidCollections() {
     out += DumpAstroFrames();
     out += DumpAirPodsStatus();
     out += DumpIosDevices();
-    out += DumpWatchDevices();
     return out;
 }
 
 void ShutdownDevices() {
     ShutdownAirPods();
     ShutdownIosDevices();
-    ShutdownWatchDevices();
     ShutdownBluetooth();
 }
 

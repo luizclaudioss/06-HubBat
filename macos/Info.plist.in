@@ -31,11 +31,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>hubbat uses Bluetooth to read battery levels from your wireless headphones, earbuds, mice, keyboards, and game controllers.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>hubbat listens on your local network so your paired iPhone can send Apple Watch battery updates directly to your Mac.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_hubbat._tcp</string>
-	</array>
+	<string>hubbat connects to your paired iPhone and iPad on your local home networks to read their battery levels.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

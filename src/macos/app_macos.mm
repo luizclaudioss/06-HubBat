@@ -3,7 +3,6 @@
 #import "poll_cache.h"
 #import "storage_macos.h"
 #import "ui_macos.h"
-#import "watch_sync_macos.h"
 
 #include "../alert_rules.h"
 #include "../app_version.h"
@@ -35,6 +34,7 @@
 
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <CoreAudio/CoreAudio.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <IOBluetooth/IOBluetooth.h>
@@ -48,6 +48,7 @@
 
 // Implemented in bt_macos.mm
 void InvalidateBtCaches();
+int RunBtClassicProbeCli();
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -241,10 +242,6 @@ std::vector<DeviceStatus> DemoDevices() {
         make(L"steam:demo", L"Steam Controller", DeviceKind::Gamepad, 50, 0x28DE, true),
         make(L"bt:demo-plain", L"Bluetooth Headphones", DeviceKind::Headset, 100, 0, true),
     };
-    DeviceStatus watchDemo = make(L"watch:demo", L"Apple Watch Series 10", DeviceKind::Watch, 76, 0x05AC, false);
-    watchDemo.via = L"iPhone (Companion Sync)";
-    devices.push_back(watchDemo);
-
     DeviceStatus offline = make(L"demo:offline-receiver", L"Offline wireless headset", DeviceKind::Headset, -1, 0, false);
     offline.via = L"2.4 GHz receiver";
     offline.connected = false;
@@ -540,7 +537,6 @@ void SaveBindings() {
 
 bool IsEntryHidden(const TrayEntry& e) {
     if (IsHidden(e.st.key)) return true;
-    if (e.st.kind == DeviceKind::Watch) return false;
     if (g_showDisconnectedDevices && !e.st.connected) return false;
     if (g_hideLastKnown && g_keepMouseLastKnown && e.st.kind == DeviceKind::Mouse && e.lastPct >= 0) return false;
     return g_hideLastKnown && (e.st.asleep || (e.st.percent < 0 && e.lastPct >= 0));
@@ -553,7 +549,6 @@ bool ShouldDim(const DeviceStatus& s) {
 }
 
 bool IsShown(const TrayEntry& e) {
-    if (e.st.kind == DeviceKind::Watch) return !IsHidden(e.st.key);
     return (e.st.connected || g_showDisconnectedDevices) && !IsEntryHidden(e);
 }
 
@@ -564,8 +559,7 @@ int KindOrder(DeviceKind k) {
         case DeviceKind::Keyboard: return 2;
         case DeviceKind::Gamepad:  return 3;
         case DeviceKind::Phone:    return 4;
-        case DeviceKind::Watch:    return 5;
-        default:                   return 6;
+        default:                   return 5;
     }
 }
 
@@ -909,7 +903,6 @@ void ClearMeasurements(const std::wstring& key) {
 }
 
 void ForgetDevice(const std::wstring& key) {
-    watch_sync::ForgetWatchDevice(key);
     ClearMeasurements(key);
     device_prefs::Forget(key);
     g_prefsDirty = true;
@@ -920,7 +913,6 @@ void ForgetDevice(const std::wstring& key) {
     if (g_alertOverrides.erase(key)) SaveAlertThresholds();
     g_alertLatches.erase(key);
     g_entries.erase(key);
-    ui_macos::RefreshWatchSetupWindowIfOpen();
 }
 
 std::vector<std::wstring> GoneDevices() {
@@ -1243,6 +1235,8 @@ void UpdateEventSources() {
 @property (nonatomic, assign) IOHIDManagerRef hotplugHidManager;
 @property (nonatomic, assign) BOOL hotplugArmed;
 @property (nonatomic, strong) dispatch_source_t hotplugDebounceTimer;
+@property (nonatomic, copy) AudioObjectPropertyListenerBlock audioDevicesListener;
+@property (nonatomic, strong) dispatch_source_t audioDebounceTimer;
 @property (nonatomic, strong) id themeObserver;
 - (void)onPollResults:(std::vector<DeviceStatus>)results;
 - (void)refreshAllUI;
@@ -1282,16 +1276,6 @@ void OnResultsMain(std::vector<DeviceStatus>& results) {
         if (inserted && s.showLastBatteryOffline && s.percent < 0 && g_recordHistory && !device_prefs::BatteryOnly(s.key)) {
             const int64_t now = (int64_t)std::time(nullptr);
             e.lastPct = battery_history::GetStore().Summarize(s.key, now - battery_history::kRetentionSeconds, now).last;
-        }
-        if (e.lastPct < 0 && s.showLastBatteryOffline && s.percent < 0 && s.kind == DeviceKind::Watch) {
-            auto snap = watch_sync::Snapshot();
-            for (const auto& w : snap.watches) {
-                if ((L"watch:" + Utf8ToWide(watch_battery::SanitizeWatchId(w.watchId))) == s.key &&
-                    w.lastKnownPercent >= 0) {
-                    e.lastPct = w.lastKnownPercent;
-                    break;
-                }
-            }
         }
         const int previousPercent = (e.st.connected && !e.st.asleep) ? e.st.percent : -1;
         e.st = s;
@@ -1379,7 +1363,6 @@ void OnResultsMain(std::vector<DeviceStatus>& results) {
     SavePrefsIfDirty();
     UpdateIdleTargets();
     ui_macos::RefreshHistoryWindowIfOpen();
-    ui_macos::RefreshWatchSetupWindowIfOpen();
     if (g_delegate) {
         [g_delegate refreshAllUI];
         [g_delegate updateAnimationTimer];
@@ -1681,34 +1664,6 @@ void OpenHistoryFor(const std::wstring& key) {
     });
 }
 
-watch_battery::WatchConfig LoadWatchConfigFromPrefs() {
-    watch_battery::WatchConfig cfg;
-    cfg.enabled = macos_prefs::GetBool("WatchSyncEnabled", false);
-    int rawPort = macos_prefs::GetInt("WatchSyncPort", 49321);
-    cfg.port = (rawPort >= 1024 && rawPort <= 65535) ? static_cast<uint16_t>(rawPort) : 49321;
-    cfg.allowLan = macos_prefs::GetBool("WatchSyncAllowLan", true);
-    cfg.token = WideToUtf8(macos_prefs::GetString("WatchSyncToken"));
-    return cfg;
-}
-
-void OpenWatchSetup() {
-    if (!g_demo) {
-        (void)watch_sync::EnsureToken();
-    }
-    ui_macos::ShowWatchSetupWindow(g_demo, [] {
-        if (!g_demo) {
-            auto cfg = watch_sync::CurrentConfig();
-            macos_prefs::ScopedBatch batch;
-            macos_prefs::SetBool("WatchSyncEnabled", cfg.enabled);
-            macos_prefs::SetInt("WatchSyncPort", (int)cfg.port);
-            macos_prefs::SetBool("WatchSyncAllowLan", cfg.allowLan);
-            macos_prefs::SetString("WatchSyncToken", Utf8ToWide(cfg.token));
-        }
-        RequestRefresh(0);
-        if (g_delegate) [g_delegate refreshAllUI];
-    });
-}
-
 // ---- Menu Helpers -------------------------------------------------------------------------------
 
 bool ConfirmAlert(const std::wstring& message) {
@@ -2005,11 +1960,6 @@ static std::wstring CompactMenuStatus(const TrayEntry& e) {
         [self addItemTo:sub title:ToNS(T(L"View in dashboard...")) checked:NO enabled:YES block:^(id) {
             OpenDashboardFor(k);
         }];
-        if (e->st.kind == DeviceKind::Watch) {
-            [self addItemTo:sub title:ToNS(T(L"Apple Watch setup & status...")) checked:NO enabled:YES block:^(id) {
-                OpenWatchSetup();
-            }];
-        }
 
         if (device_prefs::IsG435AcbDevice(k)) {
             [self addItemTo:sub
@@ -2197,39 +2147,6 @@ static std::wstring CompactMenuStatus(const TrayEntry& e) {
     [self addItemTo:root title:ToNS(T(L"Device dashboard...")) checked:NO enabled:YES block:^(id) {
         OpenDashboardFor(L"");
     }];
-    {
-        std::wstring watchMenuTitle = T(L"Apple Watch  ·  Set up...");
-        int watchPct = -1;
-        bool watchConnected = false;
-        bool watchPresent = false;
-        for (TrayEntry* e : all) {
-            if (e->st.kind == DeviceKind::Watch) {
-                watchPresent = true;
-                if (e->st.connected && e->st.percent >= 0) {
-                    watchConnected = true;
-                    watchPct = e->st.percent;
-                }
-                break;
-            }
-        }
-        if (watchConnected && watchPct >= 0) {
-            watchMenuTitle = TF(L"Apple Watch  ·  {percent}%", { { L"percent", std::to_wstring(watchPct) } });
-        } else if (watchPresent || watch_sync::CurrentConfig().enabled) {
-            watchMenuTitle = T(L"Apple Watch...");
-        } else {
-            auto snap = watch_sync::Snapshot();
-            for (const auto& w : snap.watches) {
-                if (w.mobileDeviceWatchDetected) {
-                    watchMenuTitle = T(L"Apple Watch...");
-                    break;
-                }
-            }
-        }
-        NSMenuItem* watchMenuItem = [self addItemTo:root title:ToNS(watchMenuTitle) checked:NO enabled:YES block:^(id) {
-            OpenWatchSetup();
-        }];
-        watchMenuItem.image = ui_macos::RenderMenuDeviceIcon(DeviceKind::Watch, false, isDarkMenu);
-    }
     [root addItem:[NSMenuItem separatorItem]];
 
     // Display submenu
@@ -3220,6 +3137,20 @@ static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
         dispatch_source_cancel(self.hotplugDebounceTimer);
         self.hotplugDebounceTimer = nil;
     }
+    if (self.audioDebounceTimer) {
+        dispatch_source_cancel(self.audioDebounceTimer);
+        self.audioDebounceTimer = nil;
+    }
+    if (self.audioDevicesListener) {
+        AudioObjectPropertyAddress devsAddr = {
+            kAudioHardwarePropertyDevices,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &devsAddr, dispatch_get_main_queue(),
+                                               self.audioDevicesListener);
+        self.audioDevicesListener = nil;
+    }
     __weak HubbatAppDelegate* weakSelf = self;
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (!timer) return;
@@ -3408,6 +3339,43 @@ static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
     } @catch (NSException*) {
     }
 
+    // Always-on CoreAudio device-list watcher (catches Classic BT headset out-of-range reconnects)
+    if (!g_demo) {
+        AudioObjectPropertyAddress devsAddr = {
+            kAudioHardwarePropertyDevices,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectPropertyListenerBlock listener = ^(UInt32, const AudioObjectPropertyAddress*) {
+            HubbatAppDelegate* s = weakSelf;
+            if (!s) return;
+            if (s.audioDebounceTimer) {
+                dispatch_source_cancel(s.audioDebounceTimer);
+                s.audioDebounceTimer = nil;
+            }
+            dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            if (!timer) return;
+            dispatch_source_set_timer(timer,
+                                      dispatch_time(DISPATCH_TIME_NOW, 500LL * NSEC_PER_MSEC),
+                                      DISPATCH_TIME_FOREVER,
+                                      50ULL * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(timer, ^{
+                HubbatAppDelegate* inner = weakSelf;
+                if (inner && inner.audioDebounceTimer == timer) {
+                    dispatch_source_cancel(timer);
+                    inner.audioDebounceTimer = nil;
+                }
+                InvalidateBtCaches();
+                RequestMonitor(refresh_policy::Mode::Arrival, DevicesWithLevel());
+                RequestRefresh(3000);
+            });
+            s.audioDebounceTimer = timer;
+            dispatch_resume(timer);
+        };
+        self.audioDevicesListener = listener;
+        AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &devsAddr, dispatch_get_main_queue(), listener);
+    }
+
     // IOHIDManager hotplug watcher on main runloop (armed after initial cold-enumeration burst)
     self.hotplugArmed = NO;
     self.hotplugHidManager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
@@ -3442,15 +3410,6 @@ static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
     }
     UpdateEventSources();
 
-    watch_sync::Initialize(g_demo, [] { RequestRefresh(0); });
-    if (!g_demo) {
-        watch_battery::WatchConfig wcfg = LoadWatchConfigFromPrefs();
-        if (wcfg.enabled && wcfg.token.empty()) {
-            wcfg.token = watch_sync::EnsureToken();
-        }
-        watch_sync::Configure(wcfg);
-    }
-
     g_workerThread = std::thread(WorkerLoop);
 
     // Handle startup window flags (--history, --report, --report-bug)
@@ -3466,7 +3425,6 @@ static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     (void)notification;
-    watch_sync::Shutdown();
     if (self.scrollMonitor) {
         [NSEvent removeMonitor:self.scrollMonitor];
         self.scrollMonitor = nil;
@@ -3476,6 +3434,20 @@ static std::string StripItemRenderSig(const ui_macos::StripItem& it) {
     if (self.hotplugDebounceTimer) {
         dispatch_source_cancel(self.hotplugDebounceTimer);
         self.hotplugDebounceTimer = nil;
+    }
+    if (self.audioDebounceTimer) {
+        dispatch_source_cancel(self.audioDebounceTimer);
+        self.audioDebounceTimer = nil;
+    }
+    if (self.audioDevicesListener) {
+        AudioObjectPropertyAddress devsAddr = {
+            kAudioHardwarePropertyDevices,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &devsAddr, dispatch_get_main_queue(),
+                                               self.audioDevicesListener);
+        self.audioDevicesListener = nil;
     }
     if (g_refreshTimer) {
         dispatch_source_cancel(g_refreshTimer);
@@ -3850,6 +3822,7 @@ int main(int argc, char* argv[]) {
     bool flagEvents = false;
     int eventsSec = 60;
     bool flagQuit = false;
+    bool flagBtClassicProbe = false;
 
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
@@ -3885,6 +3858,8 @@ int main(int argc, char* argv[]) {
             g_trace = true;
         } else if (std::strcmp(a, "--quit") == 0) {
             flagQuit = true;
+        } else if (std::strcmp(a, "--bt-classic-probe") == 0) {
+            flagBtClassicProbe = true;
         }
     }
 
@@ -3905,6 +3880,10 @@ int main(int argc, char* argv[]) {
             "  --quit         Quit a running instance cleanly\n",
             appversion::text);
         return 0;
+    }
+
+    if (flagBtClassicProbe) {
+        return RunBtClassicProbeCli();
     }
 
     if (flagQuit) {

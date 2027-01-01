@@ -143,11 +143,6 @@ void ShowRequestSupportWindow();
 void ShowReportBugWindow(const std::vector<DeviceStatus>& devices,
                          const std::vector<std::wstring>& unsupportedNames);
 
-// ---- Apple Watch Companion Sync Setup & Status Window -------------------------------------------
-void ShowWatchSetupWindow(bool demo, std::function<void()> onConfigChanged = nullptr);
-void RefreshWatchSetupWindowIfOpen();
-void CloseWatchSetupWindow();
-
 // ---- Cleanup ------------------------------------------------------------------------------------
 void CloseAllWindows();
 

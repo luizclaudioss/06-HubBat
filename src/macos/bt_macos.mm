@@ -28,6 +28,10 @@
 #import <IOBluetooth/objc/IOBluetoothSDPServiceRecord.h>
 #import <IOBluetooth/objc/IOBluetoothSDPUUID.h>
 #import <IOKit/IOKitLib.h>
+#import <objc/message.h>
+#include <mach-o/dyld.h>
+#include <climits>
+#include <cstdlib>
 
 #include <algorithm>
 #include <atomic>
@@ -307,6 +311,8 @@ std::map<uint64_t, std::pair<uint16_t, uint16_t>> g_sdpPnpCache;
 
 std::mutex g_spCacheMu;
 macos_eff::TtlCache<std::vector<bt_profiler::SpBtDevice>> g_spBtCache;
+macos_eff::TtlCache<std::vector<bt_profiler::FreshClassicBtDevice>> g_freshClassicBtCache;
+std::atomic<bool> g_inBtClassicProbe{ false };
 
 std::string MakeAddrsCacheKey(const std::vector<uint64_t>& addrs) {
     std::string key;
@@ -355,9 +361,16 @@ std::vector<PairedBtInfo> GetPairedBtDevices(bool connectedOnly = false) {
         @autoreleasepool {
             @try {
                 NSArray* list = [IOBluetoothDevice pairedDevices];
+                static SEL kUpdateFromServerSel = NSSelectorFromString(@"updateFromServer");
                 for (id item in list) {
                     if (![item isKindOfClass:[IOBluetoothDevice class]]) continue;
                     IOBluetoothDevice* dev = (IOBluetoothDevice*)item;
+                    @try {
+                        if (kUpdateFromServerSel && [dev respondsToSelector:kUpdateFromServerSel]) {
+                            ((void (*)(id, SEL))objc_msgSend)(dev, kUpdateFromServerSel);
+                        }
+                    } @catch (NSException*) {
+                    }
                     uint64_t addr = DeviceAddrU64(dev);
                     if (!addr) continue;
                     liveAddrs.insert(addr);
@@ -601,11 +614,12 @@ bt_profiler::SanitizedBtBattery ReadIoBluetoothDeviceBattery(IOBluetoothDevice* 
     int single = -1, left = -1, right = -1, box = -1;
     if (!dev) return {};
     @autoreleasepool {
-        auto readKey = [dev](NSString* key) -> int {
+        auto readKeyFrom = [](id obj, NSString* key) -> int {
+            if (!obj) return -1;
             @try {
                 SEL sel = NSSelectorFromString(key);
-                if (!sel || ![dev respondsToSelector:sel]) return -1;
-                id val = [dev valueForKey:key];
+                if (!sel || ![obj respondsToSelector:sel]) return -1;
+                id val = [obj valueForKey:key];
                 if ([val isKindOfClass:[NSNumber class]] &&
                     CFGetTypeID((__bridge CFTypeRef)val) != CFBooleanGetTypeID()) {
                     long long v = [(NSNumber*)val longLongValue];
@@ -615,13 +629,151 @@ bt_profiler::SanitizedBtBattery ReadIoBluetoothDeviceBattery(IOBluetoothDevice* 
             }
             return -1;
         };
+        auto readKey = [&](NSString* key) -> int {
+            return readKeyFrom(dev, key);
+        };
         single = readKey(@"batteryPercentSingle");
-        if (single < 0) single = readKey(@"batteryPercentCombined");
+        if (single <= 0) {
+            int combined = readKey(@"batteryPercentCombined");
+            if (combined > 0 || single < 0) single = combined;
+        }
+        if (single <= 0) {
+            int hs = readKey(@"headsetBattery");
+            if (hs > 0 || single < 0) single = hs;
+        }
         left = readKey(@"batteryPercentLeft");
         right = readKey(@"batteryPercentRight");
         box = readKey(@"batteryPercentCase");
+
+        if (single <= 0 || left <= 0 || right <= 0 || box <= 0) {
+            id peer = nil;
+            @try {
+                SEL peerSel = NSSelectorFromString(@"peer");
+                if (peerSel && [dev respondsToSelector:peerSel]) {
+                    peer = [dev valueForKey:@"peer"];
+                }
+            } @catch (NSException*) {
+                peer = nil;
+            }
+            if (peer) {
+                if (single <= 0) {
+                    int ps = readKeyFrom(peer, @"batteryPercentSingle");
+                    if (ps > 0 || single < 0) single = ps;
+                }
+                if (single <= 0) {
+                    int pc = readKeyFrom(peer, @"batteryPercentCombined");
+                    if (pc > 0 || single < 0) single = pc;
+                }
+                if (left <= 0) {
+                    int pl = readKeyFrom(peer, @"batteryPercentLeft");
+                    if (pl > 0 || left < 0) left = pl;
+                }
+                if (right <= 0) {
+                    int pr = readKeyFrom(peer, @"batteryPercentRight");
+                    if (pr > 0 || right < 0) right = pr;
+                }
+                if (box <= 0) {
+                    int pb = readKeyFrom(peer, @"batteryPercentCase");
+                    if (pb > 0 || box < 0) box = pb;
+                }
+            }
+        }
     }
     return bt_profiler::SanitizeGenericLevels(single, left, right, box, false);
+}
+
+std::vector<bt_profiler::FreshClassicBtDevice> QueryFreshClassicBtDevicesCached() {
+    if (g_inBtClassicProbe.load(std::memory_order_acquire)) return {};
+
+    const ULONGLONG now = GetTickCount64();
+    const std::string cacheKey = "fresh";
+    {
+        std::lock_guard<std::mutex> lk(g_spCacheMu);
+        std::vector<bt_profiler::FreshClassicBtDevice> hit;
+        if (g_freshClassicBtCache.TryGet(cacheKey, now, hit)) {
+            return hit;
+        }
+    }
+
+    uint32_t exeSize = 0;
+    _NSGetExecutablePath(nullptr, &exeSize);
+    if (exeSize == 0) return {};
+    std::string exeBuf(exeSize, '\0');
+    if (_NSGetExecutablePath(exeBuf.data(), &exeSize) != 0) return {};
+    char resolved[PATH_MAX] = {};
+    const char* exePath = ::realpath(exeBuf.c_str(), resolved) ? resolved : exeBuf.c_str();
+    std::string exeStr(exePath);
+    size_t slash = exeStr.find_last_of('/');
+    std::string baseName = (slash == std::string::npos) ? exeStr : exeStr.substr(slash + 1);
+    if (baseName != "hubbat") return {};
+
+    std::vector<bt_profiler::FreshClassicBtDevice> devices;
+    bool ok = false;
+    @autoreleasepool {
+        @try {
+            NSTask* task = [[NSTask alloc] init];
+            task.executableURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:exeStr.c_str()]];
+            task.arguments = @[ @"--bt-classic-probe" ];
+            NSPipe* outPipe = [NSPipe pipe];
+            task.standardOutput = outPipe;
+            task.standardError = [NSFileHandle fileHandleWithNullDevice];
+
+            NSFileHandle* readHandle = outPipe.fileHandleForReading;
+            __block NSData* captured = nil;
+            dispatch_semaphore_t doneSem = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                @autoreleasepool {
+                    @try {
+                        captured = [readHandle readDataToEndOfFile];
+                    } @catch (NSException*) {
+                        captured = nil;
+                    }
+                }
+                dispatch_semaphore_signal(doneSem);
+            });
+
+            NSError* launchErr = nil;
+            if (![task launchAndReturnError:&launchErr]) {
+                @try {
+                    [outPipe.fileHandleForWriting closeFile];
+                } @catch (NSException*) {
+                }
+                dispatch_semaphore_wait(doneSem, dispatch_time(DISPATCH_TIME_NOW, 500LL * NSEC_PER_MSEC));
+            } else {
+                @try {
+                    [outPipe.fileHandleForWriting closeFile];
+                } @catch (NSException*) {
+                }
+                long waitRes = dispatch_semaphore_wait(
+                    doneSem, dispatch_time(DISPATCH_TIME_NOW, 2500LL * NSEC_PER_MSEC));
+                if (waitRes != 0) {
+                    if ([task isRunning]) {
+                        [task terminate];
+                    }
+                    dispatch_semaphore_wait(doneSem, dispatch_time(DISPATCH_TIME_NOW, 500LL * NSEC_PER_MSEC));
+                } else {
+                    [task waitUntilExit];
+                    if (task.terminationStatus == 0) {
+                        std::string output;
+                        if (captured && captured.length > 0) {
+                            output.assign(static_cast<const char*>(captured.bytes), captured.length);
+                        }
+                        devices = bt_profiler::ParseFreshClassicBtLines(output);
+                        ok = true;
+                    }
+                }
+            }
+        } @catch (NSException*) {
+            ok = false;
+            devices.clear();
+        }
+    }
+
+    std::lock_guard<std::mutex> lk(g_spCacheMu);
+    const ULONGLONG ttl = ok ? 50000ULL : 15000ULL;
+    g_freshClassicBtCache.Store(cacheKey, ok ? devices : std::vector<bt_profiler::FreshClassicBtDevice>{},
+                                GetTickCount64(), ttl);
+    return devices;
 }
 
 std::vector<IoRegBtBattery> ScanIoRegistryBtBatteries() {
@@ -3359,6 +3511,49 @@ void PollBluetooth(PollContext& ctx) {
         }
     }
 
+    // 2b. Fresh bluetoothd Classic state probe (bypasses stale in-process IOBluetooth singletons
+    //     after out-of-range Bluetooth disconnects/reconnects)
+    {
+        auto freshClassic = QueryFreshClassicBtDevicesCached();
+        for (const auto& fc : freshClassic) {
+            std::wstring cid = L"bt:" + fc.addrHexLower;
+            if (reported.count(cid)) continue;
+
+            bt_profiler::SanitizedBtBattery bat;
+            bat.single = fc.single;
+            bat.left = fc.left;
+            bat.right = fc.right;
+            bat.casePct = fc.casePct;
+            if (!bat.HasAny()) continue;
+
+            DeviceStatus* existing = nullptr;
+            for (auto& cur : ctx.out) {
+                if (cur.key == cid || cur.btContainer == cid) {
+                    existing = &cur;
+                    break;
+                }
+            }
+            if (existing) {
+                (void)applySanitizedBattery(*existing, bat);
+                if (!existing->vid && fc.vid) existing->vid = fc.vid;
+                continue;
+            }
+
+            DeviceStatus s;
+            s.key = cid;
+            s.name = fc.name.empty() ? L"Bluetooth device" : fc.name;
+            if (IsDuplicateBluetoothDevice(s, ctx.out)) continue;
+
+            s.via = L"Bluetooth";
+            s.connected = true;
+            s.vid = fc.vid;
+            s.kind = classifyCod(fc.classOfDevice);
+            if (s.kind == DeviceKind::Other) s.kind = GuessKind(s.name);
+            if (!applySanitizedBattery(s, bat)) continue;
+            emitBtDevice(s, cid);
+        }
+    }
+
     // 3. CoreBluetooth GATT Battery Service (0x180F / 0x2A19) fallback for connected BLE peripherals
     if (CanUseCoreBluetoothSafely()) {
         EnsureCoreBluetoothCentral();
@@ -3527,6 +3722,82 @@ void EndBtPollCycle() {
 void InvalidateBtCaches() {
     std::lock_guard<std::mutex> lk(g_spCacheMu);
     g_spBtCache.Invalidate();
+    g_freshClassicBtCache.Invalidate();
+}
+
+int RunBtClassicProbeCli() {
+    g_inBtClassicProbe.store(true, std::memory_order_release);
+    if (!IsBluetoothRadioReady()) return 0;
+
+    @autoreleasepool {
+        @try {
+            NSArray* list = [IOBluetoothDevice pairedDevices];
+            SEL updSel = NSSelectorFromString(@"updateFromServer");
+            SEL peerSel = NSSelectorFromString(@"peer");
+            SEL stateSel = NSSelectorFromString(@"state");
+            for (id item in list) {
+                if (![item isKindOfClass:[IOBluetoothDevice class]]) continue;
+                IOBluetoothDevice* dev = (IOBluetoothDevice*)item;
+                @try {
+                    if (updSel && [dev respondsToSelector:updSel]) {
+                        ((void (*)(id, SEL))objc_msgSend)(dev, updSel);
+                    }
+                } @catch (NSException*) {
+                }
+
+                bool connected = ([dev isConnected] == YES);
+                if (!connected) {
+                    @try {
+                        if (peerSel && [dev respondsToSelector:peerSel]) {
+                            id peer = [dev valueForKey:@"peer"];
+                            if (peer && stateSel && [peer respondsToSelector:stateSel]) {
+                                id stVal = [peer valueForKey:@"state"];
+                                if ([stVal isKindOfClass:[NSNumber class]] && [(NSNumber*)stVal longValue] == 2) {
+                                    connected = true;
+                                }
+                            }
+                        }
+                    } @catch (NSException*) {
+                    }
+                }
+                if (!connected) continue;
+
+                bt_profiler::SanitizedBtBattery bat = ReadIoBluetoothDeviceBattery(dev);
+                if (!bat.HasAny()) continue;
+
+                uint64_t addr = DeviceAddrU64(dev);
+                if (!addr) continue;
+                uint32_t cod = (uint32_t)dev.classOfDevice;
+                uint16_t vid = 0, pid = 0;
+                @try {
+                    ExtractSdpPnPIds(dev, vid, pid);
+                } @catch (NSException*) {
+                }
+
+                std::string nameUtf8;
+                NSString* nsName = dev.name;
+                if (nsName && [nsName UTF8String]) nameUtf8 = [nsName UTF8String];
+                for (char& ch : nameUtf8) {
+                    if (ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+                }
+
+                std::string addrHex = WideToUtf8(FormatMac12Lower(addr));
+                std::printf("%s\t%u\t%u\t%u\t%d\t%d\t%d\t%d\t%s\n",
+                            addrHex.c_str(),
+                            (unsigned)cod,
+                            (unsigned)vid,
+                            (unsigned)pid,
+                            bat.single,
+                            bat.left,
+                            bat.right,
+                            bat.casePct,
+                            nameUtf8.c_str());
+            }
+            std::fflush(stdout);
+        } @catch (NSException*) {
+        }
+    }
+    return 0;
 }
 
 bool IsUsbDevicePresentCached(uint16_t vid, uint16_t pid, const PollContext& ctx) {
